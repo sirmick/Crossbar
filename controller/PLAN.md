@@ -14,3 +14,12 @@ Build from feat/om a79acca2. Keep the forwarding configuration, management addre
 - M2 adds static and DHCP option 43/60 discovery with a shared encoder, stable controller ID independent of NIC, UDP for routed deployments, and first-adoption import of existing settings. Move the ownership record out of ordinary config before allowing replacement.
 - M3 generates C schema tables at build time. Test the native RC1 compiler against firmware and the Python codec. Fetch via TFTP into RAM, validate, retain a known-good fallback and bound retries before reboot. No blank-file resets. Test power loss in rtlsim before hardware.
 - M4 adds authenticated transport and credential renewal before use on untrusted networks. Package for procd, optional ubus/LuCI and a standalone UI. Keep switching independent of controller availability.
+
+## M1 acceptance • 2026-12-14 UTC
+
+- Firmware cb5fda44 on the KeepLink KP-9000-9XHPML-X V1.2 (RTL8373). No loader change. The earlier test binding was retired after detecting an OM get -d disclosure on the initial build. The final build excludes the binding from export. A fresh credential was issued and checked for rotation.
+- Elder compiled rtlpgd locally. The systemd service is enabled, with CAP_NET_RAW, a private state directory, and an allowlisted switch on enp3s0. Restoring physical network setup after an Elder reboot is still a bench provisioning concern.
+- Serial accept, apply, online and save succeeded. After restarting the daemon and resetting the switch, the saved 112-byte config loaded without skips. The registration and next heartbeat were 30 seconds apart. Compared live and saved text against the pre-adoption snapshots. VLAN, LAG, SFP link and IGMP settings matched. Both LACP members were up.
+- The ctrl step peaked at 276 microseconds during the check. One scheduler overrun was attributed to SFP_CONFIG. Investigate separately.
+- Full host suite and isolated simulator passed. The OpenWrt MIPS 24Kc musl binary was 8.9 KiB stripped. Verified CLI start under QEMU, not network operations on physical MIPS.
+- Local bench verification uses sh controller/verify-elder.sh and Elder's private ~/rtlpg-m1 snapshots, helper and serial port. The controller service does not depend on devel or on those testing tools.
