@@ -318,6 +318,7 @@ SRCS = \
 	sfp.c \
 	dns.c \
 	sessions.c \
+	agent.c \
 	ntp.c \
 	syslog.c \
 	timer.c \

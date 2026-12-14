@@ -302,6 +302,7 @@ static uint8_t x_step(void)		/* the next chunk: 1 while more are queued */
  * it puts back.
  */
 static __xdata uint16_t om_pend;
+
 static __xdata uint8_t pd;
 
 static uint8_t inst_differs(void)	/* cur_e: the candidate's isn't running's */
@@ -1587,6 +1588,21 @@ static void next_instance(void)
  */
 __xdata uint8_t om_apply_st, om_confirm_s, om_confirmed, om_dirty, om_cut, om_full;
 static __xdata uint8_t l_saved;		/* the candidate is the saved config, as loaded */
+
+#ifdef O_CFG_CONTROLLER
+/* The local adoption actions change exactly one singleton. They never
+ * overwrite a pending edit or join a timed transaction. */
+uint8_t om_stage_controller(void) __banked
+{
+	if (om_pend || om_apply_st == E_CFGAPPLY_CONFIRM) {
+		om_fail(OM_E_CTRL_PENDING);
+		return OM_ERR;
+	}
+	l_saved = 0;
+	om_pend = 1;
+	return OM_OK;
+}
+#endif
 static uint8_t check_all(void);
 static void check_start(void);
 static uint8_t check_step(void);

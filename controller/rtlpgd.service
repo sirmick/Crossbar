@@ -1,0 +1,25 @@
+[Unit]
+Description=RTLPlayground controller (isolated bench)
+After=network.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/rtlpgd.conf
+ExecStart=/usr/local/sbin/rtlpgd ${INTERFACE} ${SWITCH_MAC} /var/lib/rtlpgd /run/rtlpgd
+DynamicUser=yes
+StateDirectory=rtlpgd
+StateDirectoryMode=0700
+RuntimeDirectory=rtlpgd
+RuntimeDirectoryMode=0700
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_PACKET AF_UNIX
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "rtl837x_common.h"
+#include "agent.h"
 #include "rtl837x_stp.h"
 #include "rtl837x_lacp.h"
 #include "rtl837x_lldp.h"
@@ -501,4 +502,12 @@ STEP(house, sec)
 	house_due += SEC_TICKS;
 	task_until(house_due);
 	return STEP_STAY;
+}
+
+/* Timers, discovery, registration and heartbeat. Never holds uip_buf. */
+TASK(ctrl, fixed, once)
+STEP(ctrl, tick)
+{
+	controller_tick();
+	return STEP_SLEEP(S_CTRL_TICK, 1000);
 }

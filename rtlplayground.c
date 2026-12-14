@@ -6,6 +6,7 @@
 #include "rtl837x_sfr.h"
 #include "rtl837x_regs.h"
 #include "rtl837x_common.h"
+#include "agent.h"
 #include "rtl837x_flash.h"
 #include "rtl837x_pins.h"
 #include "rtl837x_phy.h"
@@ -949,6 +950,9 @@ void handle_rx(void)
 			if (uip_len) {
 				tcpip_output();
 			}
+		} else if (ETH_IN->ether_type == HTONS(RC_TYPE)) {
+			if (!management_vlan || management_vlan == rx_packet_vlan)
+				controller_rx();
 		} else if (ETH_IN->ether_type == HTONS(0x0806)) { // ARP
 			if (!management_vlan || management_vlan == rx_packet_vlan) {
 				uip_arp_arpin();
@@ -1564,6 +1568,7 @@ static void firmware_init(void)
 	syslog_init();
 	dns_init();
 	ntp_init();
+	controller_init();
 
 #ifdef DEBUG
 	// This register seems to work on the RTL8373 only if also the SDS

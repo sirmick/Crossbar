@@ -1,0 +1,16 @@
+# RTLPG controller
+
+## M1 • One switch on Elder
+
+Build from feat/om a79acca2. Keep the forwarding configuration, management address, and local recovery path. Use a dedicated management LAN only. The M1 passkey travels in plaintext. Neither Ethernet addresses nor the token prevent observation, replay or impersonation by a LAN participant.
+
+1. Build rtlpgd in C11 with libc on Linux and cross-compile for MIPS musl. Bind one named Ethernet interface and allow enrollment for an explicitly nominated switch. Store each device's independent credential in a private persistent directory and liveness data under /run.
+2. Share a fixed byte-level protocol between SDCC and the daemon. Discovery carries no credential. A directed offer names its controller by Ethernet MAC for M1. Pin one offer until rejection or timeout. Exchange heartbeats with just the accepted peer, retry after loss and resume after reboot. No live config distribution.
+3. Use a cooperative task for transmit and timers and a bounded receive callback. Expose state.controller and do controller.accept, reject and release via the existing CLI. Stage a binding in the OM candidate. Apply and save explicitly. Preserve ownership when offline.
+4. Test malformed frames, duplicate and unsolicited offers, switch and daemon restart, credential handling, OM save and reload, and both toolchains. Exercise a simulated switch before installing on Elder's KeepLink. Use the normal compact application update with its existing loader. Verify the physical CLI, enrollment and liveness without changing VLANs or LACP.
+
+## Subsequent milestones
+
+- M2 adds static and DHCP option 43/60 discovery with a shared encoder, stable controller ID independent of NIC, UDP for routed deployments, and first-adoption import of existing settings. Move the ownership record out of ordinary config before allowing replacement.
+- M3 generates C schema tables at build time. Test the native RC1 compiler against firmware and the Python codec. Fetch via TFTP into RAM, validate, retain a known-good fallback and bound retries before reboot. No blank-file resets. Test power loss in rtlsim before hardware.
+- M4 adds authenticated transport and credential renewal before use on untrusted networks. Package for procd, optional ubus/LuCI and a standalone UI. Keep switching independent of controller availability.

@@ -283,3 +283,10 @@ sfield 20.13 state.sys.reset.states.7
 sfield 20.14 state.sys.reset.states.8
 sobj 21 state.loader
 sfield 21.1 state.loader.present
+obj 20 controller
+field 20.1 controller.peer MAC
+field 20.2 controller.passkey Secret(32)
+sobj 22 state.controller
+sfield 22.1 state.controller.status
+sfield 22.2 state.controller.peer
+sfield 22.3 state.controller.acks

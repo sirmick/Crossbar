@@ -765,11 +765,10 @@ static void cases(void)
 		snprintf(all, sizeof all, "%s", run("get port.*.pvid"));
 		expect("get port.pvid", all);
 	}
-	expect("get lacp.1", "err lacp.1: sched l2 sys tsys tvlan.* tlag.* tstp tstp.port.* vlan.* mgmt dns ntp syslog web lag.* port.* port.*.storm.* stp stp.lag.* stp.port.* igmp lldp loop mirror\n");
+	expect("get lacp.1", "err lacp.1: sched l2 sys tsys tvlan.* tlag.* tstp tstp.port.* vlan.* mgmt dns ntp syslog web lag.* port.* port.*.storm.* stp stp.lag.* stp.port.* igmp lldp loop mirror controller\n");
 	expect("get port.10", "err port.10: no such port\n");
 	expect("get port.0.mtu", "err port.0.mtu: no such port\n");
-	expect("get", "sched\nl2\nsys\ntsys\ntvlan.*\ntlag.*\ntstp\ntstp.port.*\nvlan.*\nmgmt\nstate.port.*\nstate.cfg\nstate.dbg\nstate.dbg.igmp.port.*\nstate.health\nstate.con\ndns\nstate.l2.*\nntp\nstate.lag.*\nstate.lacp.port.*\nstate.mgmt\nstate.port.*.mib.*\nstate.sfp.*\nstate.stp\nstate.stp.port.*\nstate.stp.lag.*\nstate.ntp\nstate.dns\nstate.loop\nstate.sys\nstate.sys.reset\nstate.loader\nsyslog\nweb\nlag.*\nport.*\nport.*.storm.*\nstp\nstp.lag.*\nstate.sched\nstate.sched.slot.*\nstate.sched.state.*\nstate.sched.task.*\nstp.port.*\nigmp\nlldp\nloop\nmirror\n"
-	       "state.tsys\nok\n");
+	expect("get", "sched\nstate.controller\nl2\nsys\ntsys\ntvlan.*\ntlag.*\ntstp\ntstp.port.*\nvlan.*\nmgmt\ndns\nstate.port.*\nstate.cfg\nstate.dbg\nstate.dbg.igmp.port.*\nstate.health\nstate.con\nntp\nstate.l2.*\nsyslog\nstate.lag.*\nstate.lacp.port.*\nstate.mgmt\nstate.port.*.mib.*\nstate.sfp.*\nstate.stp\nstate.stp.port.*\nstate.stp.lag.*\nstate.ntp\nstate.dns\nstate.loop\nstate.sys\nstate.sys.reset\nstate.loader\nweb\nlag.*\nport.*\nport.*.storm.*\nstp\nstp.lag.*\nstp.port.*\nstate.sched\nstate.sched.slot.*\nstate.sched.state.*\nstate.sched.task.*\nigmp\nlldp\nloop\nmirror\ncontroller\nstate.tsys\nok\n");
 
 	printf("set, diff, apply\n");
 	expect("set port.3.mtu 1500", "ok\n");
@@ -1250,12 +1249,12 @@ static void kinds(void)
 	printf("several paths\n");
 	expect("get port.1.mtu tlag.1.mode state.tsys.ip", "port.1.mtu 16383\ntlag.1.mode static\nstate.tsys.ip 10.0.0.7\nok\n");
 	expect("get -c port.1.mtu tvlan.1.members", "port.1.mtu 16383\ntvlan.1.members 1-9\nok\n");
-	expect("get port.1.mtu nope", "port.1.mtu 16383\nerr nope: sched l2 sys tsys tvlan.* tlag.* tstp tstp.port.* vlan.* mgmt dns ntp syslog web lag.* port.* port.*.storm.* stp stp.lag.* stp.port.* igmp lldp loop mirror\n");
+	expect("get port.1.mtu nope", "port.1.mtu 16383\nerr nope: sched l2 sys tsys tvlan.* tlag.* tstp tstp.port.* vlan.* mgmt dns ntp syslog web lag.* port.* port.*.storm.* stp stp.lag.* stp.port.* igmp lldp loop mirror controller\n");
 	expect("get port.1.mtu port.9.eee", "port.1.mtu 16383\nerr port.9.eee: not on this port\n");
 	expect("get port.1.mtu tlag.9", "port.1.mtu 16383\nerr tlag.9: 1-4\n");
 	{
 		const char *o = run("get state");	/* the bulky objects: a hint each */
-		CHECK(!strncmp(o, "state.port.1.link ", 18) && strstr(o, "state.con.tx_free 2047\nstate.l2: not shown, get state.l2\n") &&
+		CHECK(strstr(o, "state.controller.acks 0\nstate.port.1.link ") && strstr(o, "state.con.tx_free 2047\nstate.l2: not shown, get state.l2\n") &&
 		      strstr(o, "state.port.N.mib: not shown, get state.port.N.mib\nstate.sfp.1.present on\n") &&
 		      !strstr(o, "state.l2.16.") && !strstr(o, ".mib.54 ") &&
 		      status_ok(o) && !strcmp(o + t_strlen(o) - 3, "ok\n"), "get state: bulky objects as a hint, not their lines");
@@ -1267,7 +1266,7 @@ static void kinds(void)
 	}
 	{
 		const char *o = run("get -a state");
-		CHECK(!strncmp(o, "state.port.1.link ", 18) && strstr(o, "state.port.9.lag 0\nstate.cfg.pending ") &&
+		CHECK(strstr(o, "state.controller.acks 0\nstate.port.1.link ") && strstr(o, "state.port.9.lag 0\nstate.cfg.pending ") &&
 		      strstr(o, "state.cfg.load.skip_id 0\nstate.cfg.boot_defaults \nstate.dbg.sds_modes 0x00001a2b\n") &&
 		      strstr(o, "state.dbg.igmp.port.9.cfg 0x40000008\nstate.health.hw_timeouts 2\n") &&
 		      strstr(o, "state.con.tx_free 2047\nstate.l2.16.mac 02:00:00:00:00:00\n") &&
@@ -2997,6 +2996,69 @@ static void stps(void)
 	om_init();
 }
 
+/* The controller shares the management VLAN and uses the control TX buffer. */
+#include "uip/uip.h"
+struct uip_eth_addr uip_ethaddr;
+uint8_t uip_buf[UIP_CONF_BUFFER_ALLOC_SIZE], ctl_buf[CTL_BUF_SIZE];
+uint16_t uip_len, ctl_len;
+void ctl_output(void) {}
+
+#include "agent.h"
+static void controller_cases(void)
+{
+	const uint8_t peer[6] = {2, 3, 4, 5, 6, 7};
+	struct rc_packet *p = (void *)(uip_buf + 14 + RTL_TAG_SIZE + VLAN_TAG_SIZE);
+	struct rc_packet *tx = (void *)(ctl_buf + RTL_FRAME_DESC_SIZE + 14);
+	om_init();
+	controller_init();
+	CHECK(strstr(run("do controller.accept"), "err "), "no unsolicited acceptance");
+	for (int i=0;i<3;i++) controller_tick();
+	CHECK(tx->kind == RC_DISCOVER, "discovery task");
+	memcpy(uip_buf, uip_ethaddr.addr, 6);
+	memcpy(uip_buf+6, peer, 6);
+	*p = *tx;
+	p->kind = RC_OFFER;
+	memset(p->key, 'a', RC_KEY);
+	uip_len = 14 + RTL_TAG_SIZE + VLAN_TAG_SIZE + sizeof(*p) - 1;
+	controller_rx();
+	uip_len++;
+	p->seq[1]++;
+	controller_rx();
+	p->seq[1]--;
+	CHECK(strstr(run("get state.controller"), "searching"), "short and stale offers ignored");
+	controller_rx();
+	CHECK(strstr(run("get state.controller"), "pending"), "offer visible");
+	expect("do controller.reject", "ok\n");
+	controller_rx();
+	CHECK(strstr(run("get state.controller"), "searching"), "reject invalidates offer");
+	for (int i=0;i<60;i++) controller_tick();
+	memcpy(p->seq, tx->seq, 2);
+	controller_rx();
+	expect("set port.3.mtu 1500", "ok\n");
+	CHECK(strstr(run("do controller.accept"), "err "), "adoption respects pending edits");
+	expect("discard", "ok\n");
+	expect("do controller.accept", "ok\n");
+	CHECK(!strstr(run("diff"), "aaaaaaaa"), "secret absent from diff");
+	expect("apply", "ok\n");
+	CHECK(!memcmp(cfg_run.controller.peer,peer,6), "peer adopted");
+	for (int i=0;i<3;i++) controller_tick();
+	CHECK(tx->kind==RC_REGISTER, "registration");
+	*p = *tx;
+	p->kind=RC_ACK;
+	uip_buf[6]^=2;
+	controller_rx();
+	CHECK(strstr(run("get state.controller"), "connecting"), "ignore other controller");
+	uip_buf[6]^=2;
+	controller_rx();
+	controller_rx();
+	CHECK(strstr(run("get state.controller"), "acks 1"), "count each ACK once");
+	for (int i=0;i<75;i++) controller_tick();
+	CHECK(strstr(run("get state.controller"), "offline"), "offline retains ownership");
+	expect("do controller.release", "ok\n");
+	expect("apply", "ok\n");
+	CHECK(!cfg_run.controller.passkey[0], "released");
+}
+
 int main(int argc, char **argv)
 {
 	(void)argc;
@@ -3021,6 +3083,7 @@ int main(int argc, char **argv)
 	roundtrip_kinds();
 	help_flash();			/* binary() freed it: help reads it */
 	fuzz();
+	controller_cases();
 	printf("\n%d checks, %d failed\n", tests_run, tests_failed);
 	return tests_failed != 0;
 }
