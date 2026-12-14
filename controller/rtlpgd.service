@@ -5,7 +5,7 @@ After=network.target
 [Service]
 Type=simple
 EnvironmentFile=/etc/rtlpgd.conf
-ExecStart=/usr/local/sbin/rtlpgd ${INTERFACE} ${SWITCH_MAC} /var/lib/rtlpgd /run/rtlpgd
+ExecStart=/usr/local/sbin/rtlpgd ${INTERFACE} ${SWITCH_MAC} /var/lib/rtlpgd/switches /run/rtlpgd
 DynamicUser=yes
 StateDirectory=rtlpgd
 StateDirectoryMode=0700

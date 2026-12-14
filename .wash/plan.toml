@@ -1,0 +1,62 @@
+# wash-plan: written by Wash as the plan changes.
+# Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
+
+revision = 5
+legend = "M1 • Adopt Elder’s KeepLink from its local CLI and maintain a registered heartbeat. C11 controller + cooperative OM firmware."
+
+[[node]]
+  id = "D"
+  title = "Shared control protocol and Linux daemon"
+  parent = "M1"
+  body = "Small libc-only C service, explicit interface, file-backed per-switch registry, acceptance handshake, heartbeats, OpenWrt MIPS cross-build."
+  state = "done"
+  revision = 3
+
+[[node]]
+  id = "E"
+  title = "Elder acceptance"
+  parent = "M1"
+  needs = ["D", "F"]
+  body = "Keep original image and config, run daemon, install compact application, accept on the switch, verify restart persistence and live status."
+  state = "active"
+  revision = 5
+
+[[node]]
+  id = "F"
+  title = "Cooperative controller agent and CLI"
+  parent = "M1"
+  body = "Discover, pending, do controller.accept, reject and release, controller identity and heartbeat. Exercise on simulator before hardware."
+  state = "done"
+  revision = 4
+
+[[node]]
+  id = "M1"
+  title = "Adopt Elder’s KeepLink"
+  template = "milestone"
+  body = "feat/controller from feat/om a79acca2. One physical switch, isolated management network. No configuration deployment or changes to forwarding."
+  state = "active"
+  revision = 2
+
+[[node]]
+  id = "M2"
+  title = "DHCP and static provisioning, lifecycle and config import"
+  template = "milestone"
+  needs = ["M1"]
+  state = "todo"
+  revision = 2
+
+[[node]]
+  id = "M3"
+  title = "OM configuration compiler, TFTP delivery and rollback"
+  template = "milestone"
+  needs = ["M2"]
+  state = "todo"
+  revision = 2
+
+[[node]]
+  id = "M4"
+  title = "Authenticated transport, OpenWrt package, LuCI and standalone UI"
+  template = "milestone"
+  needs = ["M3"]
+  state = "todo"
+  revision = 2
