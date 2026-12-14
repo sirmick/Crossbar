@@ -3041,6 +3041,9 @@ static void controller_cases(void)
 	CHECK(!strstr(run("diff"), "aaaaaaaa"), "secret absent from diff");
 	expect("apply", "ok\n");
 	CHECK(!memcmp(cfg_run.controller.peer,peer,6), "peer adopted");
+	CHECK(!strstr(run("get -d"), "controller."), "omit binding from exports");
+	expect("get -d controller", "ok\n");
+	expect("get controller.passkey", "controller.passkey *\nok\n");
 	for (int i=0;i<3;i++) controller_tick();
 	CHECK(tx->kind==RC_REGISTER, "registration");
 	*p = *tx;

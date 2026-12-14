@@ -1470,6 +1470,12 @@ static void key_dels(void);
 /* the next field to print, or 0 at the end of the instance */
 static uint8_t next_field(void)
 {
+#ifdef O_CFG_CONTROLLER
+	/* get -d normally emits secrets for replay. A switch's ownership
+	 * must not be exported or cloned, including a peer without its key. */
+	if (j_mode == J_GET && c_def && j_o == O_CFG_CONTROLLER)
+		return 0;
+#endif
 	for (; cur_f < obx.nf; cur_f++) {
 		sel_field();
 		if (ft == T_ACT || !om_when())
