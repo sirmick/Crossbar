@@ -1,5 +1,6 @@
 """Synthetic compact profiles. No real I/O beyond the existing fixture tools."""
 import unittest
+from copy import copy
 from dataclasses import replace
 from hashlib import sha256
 from struct import pack
@@ -117,13 +118,11 @@ class Cuts(unittest.TestCase):
             self.assertEqual(len(seen), 20)
             self.assertEqual(erases, {HOME: 10, address: 10})
             self.assertEqual(j.read(flash), replace(state, serial=11))
-            session.counter = MAX
+            # Exhaust a copy so the original remains live until startup changes.
+            exhausted_session = copy(session)
+            exhausted_session.counter = MAX
             with self.assertRaises(Unknown):
-                session.query(j, flash)
-            # Keep the live session usable until startup changes. Exhaustion
-            # must not mask a missing stale-reservation check.
-            session.counter = 0
-            session.query(j, flash)
+                exhausted_session.query(j, flash)
             self.assertEqual(session.counter, 1)
             finish(flash, j.replace(flash, j.read(flash).local(state.merged, NONE)))
             with self.assertRaises(Unknown):
