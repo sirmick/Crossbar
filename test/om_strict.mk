@@ -3,6 +3,9 @@ include Makefile
 STRICT_DIR = $(BUILDDIR)/strict
 STRICT_SRC = test_om_strict.c support.c crc16_host.c ../machine.c \
 	$(addprefix ../om/,om.c om_port.c om_vlan.c om_lag.c om_stp.c om_sys.c om_svc.c)
+ifeq ($(RX),1)
+STRICT_SRC += -DTEST_CONFIG_RX test_config_rx.c ../config_rx.c ../crypto/digest.c ../controller/sha256.c
+endif
 .PHONY: strict
 strict: $(BUILDDIR)/om/om_gen.h
 	mkdir -p $(STRICT_DIR)

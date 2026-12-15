@@ -8,6 +8,9 @@
 #include "machine.h"
 #include "om_gen.h"
 #include "om_strict.h"
+#ifdef TEST_CONFIG_RX
+#include "config_rx.h"
+#endif
 
 const struct machine machine = {
 #if MACHINE_MIN_PORT == 3
@@ -40,6 +43,14 @@ void print_byte(uint8_t b)
 }
 
 static unsigned fine_ticks;
+#ifdef TEST_CONFIG_RX
+void test_config_rx(unsigned n, unsigned expected);
+uint16_t rx_tick(void)
+{
+	fine_ticks = 0;
+	return cfg_rx_step();
+}
+#endif
 uint16_t sched_step_fine(void) { return ++fine_ticks * 90; }
 extern uint16_t crc_value;
 uint8_t om_stage_controller(void);
@@ -88,6 +99,13 @@ int main(void)
 			assert(!memcmp(&om_stage.controller, &run.controller, sizeof(run.controller)));
 			assert(!memcmp(om_stage.web.password, run.web.password, sizeof(run.web.password)));
 		}
+#ifdef TEST_CONFIG_RX
+		test_config_rx(n, expected);
+		assert(!memcmp(&cfg_run, &run, sizeof(run)));
+		assert(!memcmp(&cfg_cand, &cand, sizeof(cand)));
+		assert(!memcmp(&cfg_roll, &roll, sizeof(roll)));
+		assert(crc_value == 0x1234 && !out_len);
+#endif
 		cases++;
 	}
 	assert(feof(stdin) && cases);

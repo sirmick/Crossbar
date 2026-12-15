@@ -164,7 +164,13 @@ CC_FLAGS += -DOM_DBG=$(OM_DBG)
 ifneq ($(filter 1 sim,$(DIGEST)),)
 DIGEST_SUFFIX := -digest-$(DIGEST)
 endif
-PROBE_SUFFIX = $(DIGEST_SUFFIX)$(if $(filter 1,$(OM_STRICT)),-strict)
+ifeq ($(RX),1)
+ifneq ($(DIGEST):$(OM_STRICT),1:1)
+$(error RX=1 requires DIGEST=1 OM_STRICT=1)
+endif
+RX_SUFFIX := -rx
+endif
+PROBE_SUFFIX = $(DIGEST_SUFFIX)$(if $(filter 1,$(OM_STRICT)),-strict)$(RX_SUFFIX)
 ifndef BUILDDIR
 	BUILDDIR = output/$(MACHINE)$(if $(filter compact,$(LAYOUT)),-compact)$(if $(SCHEDTEST),-schedtest$(if $(ST_NEG),-$(ST_NEG))$(if $(ST_CRASH),-crash$(ST_CRASH)),$(if $(filter 0,$(OM_HELP)),-nohelp)$(if $(filter 0,$(OM_DBG)),-nodbg))$(PROBE_SUFFIX)
 endif
@@ -329,6 +335,9 @@ SRCS = \
 	timer.c \
 	udp_apps.c
 
+ifdef RX_SUFFIX
+SRCS += config_rx.c
+endif
 ifdef DIGEST_SUFFIX
 SRCS += crypto/digest.c
 CC_FLAGS += -DDIGEST_ENABLED$(if $(filter sim,$(DIGEST)), -DDIGEST_SIM)

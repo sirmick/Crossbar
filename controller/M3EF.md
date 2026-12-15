@@ -1,0 +1,89 @@
+# M3EF RAM receiver probe
+
+Local synthetic experiment based on 779267a4. The opt-in link includes
+[config_rx.c](../config_rx.c) with no caller. The default firmware has
+no receiver. No production wire encoding, activation or storage decision.
+
+## Call boundary
+
+Use [config_rx.h](../config_rx.h) from one serialized cooperative owner.
+All descriptors are host order. The caller checks non-null offer storage,
+packet framing, opcode, complete lengths before narrowing, ticket, target,
+endpoint and deadlines before dispatch. The receiver sees only DATA
+payloads and block numbers. See [the proposal](M3E-protocol.md).
+
+1. Acquire exclusive idle OM and digest access, keeping running state
+   immutable. Call cfg_rx_begin with a complete offer in XDATA. It copies
+   mode, bare length (9 through 4096) and SHA-256. Busy or invalid begins
+   return zero without replacing an outstanding transfer.
+2. Populate cfg_rx_in and call cfg_rx_data once per block. Supply readable
+   XDATA disjoint from receiver storage for the declared length until
+   return. A null data pointer is legal only for zero length. No ISR or
+   concurrent writes. The callback copies or compares at most 512 bytes.
+   Ethernet starts at zero and ends by length. TFTP starts at one, ends on
+   a short block and requires empty DATA 9 at 4096. One means advance on
+   new data or re-ACK the identical last TFTP block, including during
+   validation and retained success. Track the outstanding request externally.
+   Wrong mode, out-of-order or stale blocks and conflicting repeats return
+   zero without mutation. Wrong length or missing data on the expected
+   block aborts. Poll the step result to distinguish failure from ignore.
+3. Call cfg_rx_step once per fresh scheduler turn. One means pending,
+   including waiting for DATA. Hash initialization, each eight-round
+   digest slice and each strict OM step run on separate turns. The same
+   frozen om_input backs both probes. Zero means idle or rejected. A
+   retained merged size of at least eight makes om_stage valid only under
+   continued exclusion and eligibility. No ACK implies validation.
+4. On expiry, revocation, error, cancellation or disposal call cfg_rx_cancel.
+   This invalidates success and stops block acceptance immediately. Keep
+   stepping until zero before releasing exclusion. A strict job must drain
+   even after cancellation, with its result discarded. The next digest
+   begin resets abandoned hash state. Treat all scratch as invalid after
+   release. A real integration needs sensitive stage cleanup.
+
+The caller still owes explicit arming, fresh ticket and generation checks,
+liveness and binding checks before every wake, absolute transfer and
+validation deadlines, retries, TID pinning, final ACK dally and rate limits.
+Keep unrelated traffic away from the active attempt. SHA-256 detects
+corruption only. OM arbitration, confirmation, rollback, persistence and
+power-cut recovery remain separate gates.
+
+## Reproduce from the repository root
+
+```sh
+make -j4 -C controller all test-import test-compile
+make -j4 -C test -f om_strict.mk strict
+make -j4 -C test -f om_strict.mk strict RX=1
+for m in KEEPLINK_KP_9000_9XHPML_V1_2 SWGT024_V2_0_UNMANAGED; do
+    for rx in 0 1; do
+        make -j4 MACHINE="$m" LAYOUT=compact OM_DBG=0 OM_HELP=1 \
+            DIGEST=1 OM_STRICT=1 RX="$rx" GIT_VERSION=779267a4 SDCC_REV=8954637b || exit 1
+    done
+done
+```
+
+All passed. Host ASan/UBSan replayed 108 strict vectors per board and two
+reduced-sector vectors via both paths. The controller hash supplies the
+offer. Tests cover wrong digests, invalidation during receipt, hashing and
+strict work, duplicate data, oversized and short blocks, and 511, 512,
+513, 1024, 4095 and 4096 byte framing. Boundary payloads exercise receipt
+and subsequent strict rejection. Dense valid public and merged sizes were
+3783/3851 on KeepLink and 3267/3335 on SWGT024.
+
+Patched SDCC toolchain sdcc-1397895099. Both profiles already include
+strict OM and shared digest, which displaces ChaCha20 in this build.
+Read banks.txt, config_rx.rel and rtlplayground.mem in each build directory.
+
+| Board | RX | Free B1/B2/B3 (bytes) | ROM used | XDATA used | Stack capacity |
+|---|---:|---|---:|---:|---:|
+| KeepLink RTL8373 | 0 | 1102/1142/1116 | 158926 | 31839 | 131 |
+| KeepLink RTL8373 | 1 | 855/825/811 | 159795 | 31923 | 130 |
+| SWGT024 RTL8372 | 0 | 1133/1084/1093 | 158976 | 31839 | 131 |
+| SWGT024 RTL8372 | 1 | 831/805/805 | 159845 | 31923 | 130 |
+
+Receiver cost on each board is 869 bytes in bank 3 before repacking
+other objects, 84 XDATA bytes including the input descriptor, zero DSEG
+and one BSEG bit. Stack capacity falls by one byte. The caller's offer,
+transport buffers and scheduling code are excluded. Remaining space is
+fragmented. Measure callback latency, stack paint and worst-case scheduler
+load with concurrent liveness before enabling any caller. No runtime
+firmware, network, MIPS, hardware or deployment testing in this slice.
