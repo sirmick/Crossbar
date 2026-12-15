@@ -13,6 +13,7 @@ daemon = Path(__file__).parent / 'build/rtlpgd'
 mac = bytes.fromhex('020000000022')
 server = ('192.0.2.1', 49268)
 zero = bytes(6)
+nic = bytes.fromhex('020000000011')
 
 
 def ip(*args):
@@ -24,7 +25,7 @@ def setup():
     with open('/proc/self/ns/net', 'rb') as original:
         ip('link', 'add', 'controller0', 'type', 'veth', 'peer', 'name', 'switch0')
         ip('addr', 'add', server[0] + '/24', 'dev', 'controller0')
-        ip('link', 'set', 'controller0', 'up')
+        ip('link', 'set', 'controller0', 'address', nic.hex(':'), 'up')
         os.unshare(os.CLONE_NEWNET)
         with open('/proc/self/ns/net', 'rb') as client:
             os.setns(original.fileno())
@@ -34,15 +35,18 @@ def setup():
                            pass_fds=(client.fileno(),), check=True)
             os.setns(client.fileno())
         ip('addr', 'add', '192.0.2.2/24', 'dev', 'switch0')
-        ip('link', 'set', 'switch0', 'up')
+        ip('link', 'set', 'switch0', 'address', mac.hex(':'), 'up')
         sockets = []
         for port in (49269, 49270):
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             sock.bind(('192.0.2.2', port))
             sock.settimeout(.25)
             sockets.append(sock)
+        raw = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x88b5))
+        raw.bind(('switch0', 0))
+        raw.settimeout(.25)
         os.setns(original.fileno())
-        return sockets
+        return *sockets, raw
 
 
 def packet(kind, key=bytes(32), identity=zero):
@@ -80,11 +84,24 @@ def rejected(address):
     assert result.returncode in (1, 2)
 
 
-client, wrong_port = setup()
+def ethernet(kind, key, expect=False):
+    raw.send(nic + mac + bytes.fromhex('88b5') + packet(kind, key)[6:])
+    try:
+        reply = raw.recv(1514)
+    except TimeoutError:
+        assert not expect
+        return
+    assert expect and reply == mac + nic + bytes.fromhex('88b5') + packet(5)[6:]
+
+
+client, wrong_port, raw = setup()
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     registry = root / 'state'
     device = registry / mac.hex()
+    mode = device / 'mode'
+    secret = device / 'passkey'
+    pending = device / 'pending'
     command = [daemon, 'controller0', mac.hex(':'), registry, root / 'run']
     for invalid in ('0.0.0.0', '224.0.0.1', '192.0.2.2', '255.255.255.255'):
         rejected(invalid)
@@ -115,7 +132,11 @@ with tempfile.TemporaryDirectory() as temp:
         register = packet(3, key, identity)
         ack = packet(5, identity=identity)
         assert exchange(register) == ack
+    assert mode.read_bytes() == b'udp'
+    assert mode.stat().st_mode & 0o777 == 0o600
     with running(server[0]):
+        ethernet(3, key)
+        ethernet(4, key)
         ignore(discover, client)
         ignore(packet(3, key), client)
         ignore(packet(4, key), client)
@@ -124,10 +145,25 @@ with tempfile.TemporaryDirectory() as temp:
         assert exchange(packet(4, key, identity)) == ack
         assert (device / 'passkey').read_bytes() == key
 
+    # Reconstruct the crash window after the mode write, before promotion.
+    secret.rename(pending)
+    with running(server[0]):
+        ignore(discover, client)
+        ethernet(3, key)
+        ignore(packet(4, key, identity), client)
+        assert exchange(register) == ack
+    assert secret.read_bytes() == key and not pending.exists()
+    (registry / 'controller-id').unlink()
+    rejected(server[0])
+    (registry / 'controller-id').write_bytes(identity)
+    (registry / 'controller-id').chmod(0o600)
+
     # Retire the discovered entry before explicit provisioning.
     device.rename(root / 'retired')
     device.mkdir(mode=0o700)
-    secret = device / 'passkey'
+    mode.write_bytes(b'static')
+    mode.chmod(0o600)
+    rejected(server[0])
     secret.write_bytes(b'Z'*32)
     secret.chmod(0o600)
     rejected(server[0])
@@ -140,10 +176,44 @@ with tempfile.TemporaryDirectory() as temp:
     secret.chmod(0o600)
     with running(server[0]):
         ignore(discover, client)
+        ethernet(3, key)
+        ethernet(4, key)
+        ignore(packet(3, key, identity), client)
+        ignore(packet(4, key, identity), client)
         ignore(packet(3, key, b'x'*6), client)
         assert exchange(packet(3, key)) == packet(5)
     with running(server[0]):
         assert exchange(packet(4, key)) == packet(5)
+    mode.chmod(0o644)
+    rejected(server[0])
+    mode.chmod(0o600)
+    for bad in (b'', b'UDP', b'udp\0', b'static\n', b'l2\n'):
+        mode.write_bytes(bad)
+        rejected(server[0])
+    mode.write_bytes(b'static')
+    pending.write_bytes(key)
+    pending.chmod(0o600)
+    rejected(server[0])
+    secret.unlink()
+    rejected(server[0])  # static with pending
+    mode.write_bytes(b'l2')
+    with running(server[0]):
+        ignore(packet(3, key, identity), client)
+        ethernet(3, key, expect=True)
+    assert secret.read_bytes() == key
+    for legacy in (False, True):
+        if legacy:
+            mode.unlink()
+        with running(server[0]):
+            for kind in (3, 4):
+                ignore(packet(kind, key), client)
+                ignore(packet(kind, key, identity), client)
+            ethernet(4, key, expect=True)
+    obsolete = device / 'discovered'
+    obsolete.write_bytes(b'1')
+    obsolete.chmod(0o600)
+    rejected(server[0])
+    obsolete.unlink()
     (registry / 'controller-id').write_bytes(zero)
     rejected(server[0])
     print('PASS UDP discovery, filtering, persistence, retries and static provisioning')

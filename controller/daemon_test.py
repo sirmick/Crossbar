@@ -52,6 +52,7 @@ with tempfile.TemporaryDirectory() as tmp:
         sock.send(packet(3,key))
         assert sock.recv(1514)[19]==5
         assert (d/'state'/client.hex()/'passkey').read_bytes()==key
+        assert (d/'state'/client.hex()/'mode').read_bytes()==b'l2'
         proc.terminate()
         proc.wait()
         proc=start()

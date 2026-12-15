@@ -81,9 +81,32 @@ static int read_key(int dir, const char *name, uint8_t *out)
 	return 1;
 }
 
-static void controller_id(int registry, uint8_t *id)
+enum enrollment { UNBOUND, L2, UDP, STATIC_UDP };
+
+static enum enrollment read_mode(int dir)
+{
+	struct stat st;
+	if (fstatat(dir,"mode",&st,AT_SYMLINK_NOFOLLOW)) {
+		if (errno==ENOENT) return UNBOUND;
+		die("mode");
+	}
+	uint8_t data[6];
+	if (st.st_size>0 && st.st_size<=6 && read_private(dir,"mode",data,st.st_size)) {
+		if (st.st_size==2 && !memcmp(data,"l2",2)) return L2;
+		if (st.st_size==3 && !memcmp(data,"udp",3)) return UDP;
+		if (st.st_size==6 && !memcmp(data,"static",6)) return STATIC_UDP;
+	}
+	fprintf(stderr,"invalid enrollment mode\n");
+	exit(1);
+}
+
+static void controller_id(int registry, uint8_t *id, int required)
 {
 	if (!read_private(registry,"controller-id",id,6)) {
+		if (required) {
+			fprintf(stderr,"missing controller-id for UDP binding\n");
+			exit(1);
+		}
 		if (getrandom(id,6,0)!=6) die("getrandom");
 		id[0]=(id[0]&0xfc)|2;
 		replace(registry,"controller-id",id,6,1);
@@ -172,16 +195,24 @@ int main(int argc,char **argv)
 		return 1;
 	}
 	int owned=read_key(dir,"passkey",key);
-	int pending=!owned && read_key(dir,"pending",key);
-	/* Persist provenance before promotion so a restart never treats an
-	 * offered token as an explicitly installed static passkey. */
-	uint8_t marker;
-	int discovered=read_private(dir,"discovered",&marker,1);
+	int pending=read_key(dir,"pending",key);
+	enum enrollment mode=read_mode(dir);
+	/* The obsolete marker didn't distinguish Ethernet from UDP. */
+	int obsolete=fstatat(dir,"discovered",&st,AT_SYMLINK_NOFOLLOW)==0;
+	if (!obsolete && errno!=ENOENT) die("discovered");
+	/* A pending key with l2/udp mode is a registration interrupted
+	 * between the durable mode write and the passkey rename. */
+	if ((owned && pending) || (mode==STATIC_UDP && !owned) ||
+	    (mode!=UNBOUND && !owned && !pending) || obsolete) {
+		fprintf(stderr,"inconsistent enrollment state\n");
+		return 1;
+	}
+	if (owned && mode==UNBOUND) mode=L2; /* Existing M1 registry. */
 	uint8_t controller[6]={0};
 	int udp=-1;
 	if (argc==6) {
 		udp=udp_socket(argv[1],argv[5]);
-		controller_id(registry,controller);
+		controller_id(registry,controller,mode==UDP);
 	}
 	int s=socket(AF_PACKET,SOCK_RAW,0);
 	struct ifreq req={0};
@@ -237,7 +268,7 @@ int main(int argc,char **argv)
 		if (!RC_VALID(p) || now()==last_send[routed]) continue;
 		struct rc_packet response={.magic={'R','T','L','C'},.version=RC_VERSION};
 		memcpy(response.seq,p->seq,2);
-		if (p->kind==RC_DISCOVER && !owned && !memcmp(p->key,zero,RC_KEY) &&
+		if (p->kind==RC_DISCOVER && mode==UNBOUND && !memcmp(p->key,zero,RC_KEY) &&
 		    !memcmp(p->reserved,zero,6)) {
 			if (!pending) {
 				new_key(key);
@@ -249,11 +280,16 @@ int main(int argc,char **argv)
 			if (routed) memcpy(response.reserved,controller,6);
 		} else if ((p->kind==RC_REGISTER || p->kind==RC_HEARTBEAT) &&
 		           (owned || (pending && p->kind==RC_REGISTER)) && !memcmp(key,p->key,RC_KEY)) {
-			if (memcmp(p->reserved,routed?controller:zero,6) &&
-			    !(routed && owned && !discovered && !memcmp(p->reserved,zero,6))) continue;
+			enum enrollment request=routed ? (mode==STATIC_UDP ? STATIC_UDP : UDP) : L2;
+			if (mode!=UNBOUND && mode!=request) continue;
+			const uint8_t *expected=request==UDP ? controller : zero;
+			if (memcmp(p->reserved,expected,6)) continue;
 			if (!owned) {
-				replace(dir,"discovered","1",1,1);
-				discovered=1;
+				if (mode==UNBOUND) {
+					mode=request;
+					const char *name=routed?"udp":"l2";
+					replace(dir,"mode",name,strlen(name),1);
+				}
 				if (renameat(dir,"pending",dir,"passkey") || fsync(dir)) die("register");
 				owned=1;
 				pending=0;

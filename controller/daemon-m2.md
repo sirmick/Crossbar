@@ -35,10 +35,30 @@ Each device directory is named for its active MAC in twelve lowercase hex
 digits without separators. Discovery reuses the same private pending token
 across retries, restarts and transports. Verify the offered ID against
 `od -An -tx1 REGISTRY/controller-id` for UDP or the NIC MAC for Ethernet
-before accepting on the switch. The first valid REGISTER records a
-`discovered` marker and promotes `pending` to `passkey`. Keep the marker
-with the credential. An unmarked passkey, including a legacy M1 file, is
-indistinguishable from a preprovisioned key and permits zero-ID UDP check-ins.
+before accepting on the switch.
+
+The private device file `mode` contains exactly one ASCII value without a
+newline. The daemon checks it on startup and enforces it for every REGISTER
+and HEARTBEAT, even when both transports are listening.
+
+| Mode beside passkey | Accepted transport | Required six-byte field |
+| --- | --- | --- |
+| `l2` or absent (legacy M1) | Ethernet only | Zero |
+| `udp` | UDP only | Persistent controller ID |
+| `static` | UDP only | Zero |
+
+On first valid REGISTER the daemon durably writes `l2` or `udp` before
+renaming `pending` to `passkey`. If interrupted between writes, it waits for
+a matching REGISTER retry on the pinned transport. It sends no further
+offers and rejects heartbeats until promotion completes. Omitting the bind
+address leaves UDP entries offline. Enabling UDP with a pinned UDP entry
+requires the original controller-id file.
+
+Startup rejects malformed modes, both keys present, mode without a key,
+static mode with a pending key, and the obsolete experimental `discovered`
+marker. Retire ambiguous experimental entries and re-enroll. Preserve
+`mode` with the passkey when restoring backups. An unmarked passkey is
+always Ethernet-only, including keys installed before explicit static mode.
 
 For explicit static provisioning, stop the daemon and use a fresh device
 directory. Retire any old entry separately. As the service user, with the
@@ -48,10 +68,11 @@ For example, from the registry directory for switch 02:00:00:00:00:22, run
 ```sh
 umask 077
 mkdir 020000000022 &&
+  printf %s static >020000000022/mode &&
   python3 -c 'import secrets,sys; sys.stdout.write(secrets.token_hex(16))' >020000000022/passkey
 ```
 
-The file must contain exactly 32 lowercase hex characters with no newline.
+The passkey file must contain exactly 32 lowercase hex characters with no newline.
 Provision the same value privately through the switch's local controller
 passkey setting, set the controller address and port 49268, apply and save.
 Keep the secret out of process arguments, logs and exported configuration.
