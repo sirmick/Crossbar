@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 20
+revision = 38
 legend = "M1 • Adopt Elder’s KeepLink from its local CLI and maintain a registered heartbeat. C11 controller + cooperative OM firmware."
 
 [[node]]
@@ -85,8 +85,8 @@ legend = "M1 • Adopt Elder’s KeepLink from its local CLI and maintain a regi
   title = "Switch UDP, DHCP and OM"
   parent = "M2"
   body = "Keep existing Ethernet; shared DHCP codec, endpoint binding, controller CLI, cooperative scheduled UDP. Respect SDCC budget."
-  state = "active"
-  revision = 10
+  state = "done"
+  revision = 37
 
 [[node]]
   id = "M2I"
@@ -103,4 +103,4 @@ legend = "M1 • Adopt Elder’s KeepLink from its local CLI and maintain a regi
   parent = "M2"
   body = "Reproducible rtlsim plus real daemon in isolated namespaces. Static and DHCP, negative cases and restarts. Keep M1 tests."
   state = "reported"
-  revision = 19
+  revision = 38

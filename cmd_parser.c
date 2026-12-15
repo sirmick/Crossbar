@@ -649,8 +649,6 @@ void cmd_tokenize(void) __banked
 {
 #ifdef DEBUG
 	print_string("Tokenizing command\n");
-	print_string_x(&cmd_buffer[0]);
-	write_char('<'); write_char('\n');
 #endif
 	err_status = ERR_OK;
 	uint8_t line_ptr = 0;
@@ -696,8 +694,6 @@ void cmd_parser(void) __banked
 #ifdef DEBUG
 	print_long(ticks);
 	print_string("Parsing command\n");
-	print_string_x(&cmd_buffer[0]);
-	write_char('<'); write_char('\n');
 	print_string("CMD-words: ");
 	print_byte(cmd_words_len); write_char(' ');
 	print_byte(cmd_words_b[0]); write_char(' ');

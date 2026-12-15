@@ -6,6 +6,7 @@
 // #define DEBUG
 
 #include <stdint.h>
+#include <stddef.h>
 #include "rtl837x_sfr.h"
 #include "rtl837x_common.h"
 #include "debug.h"
@@ -14,6 +15,7 @@
 #include "uip/uip.h"
 #include "timer.h"
 #include "om_gen.h"
+#include "agent.h"
 
 __xdata struct dhcp_state dhcp_state;
 static __xdata struct timer dhcp_second;
@@ -48,6 +50,8 @@ __xdata uip_ipaddr_t server;
 #define DHCP_HOSTNAME		12
 #define DHCP_REQUEST_IP		50
 #define DHCP_REQUEST_IP_LEN	4
+#define DHCP_VENDOR_INFO 43
+#define DHCP_VENDOR_CLASS 60
 #define DHCP_PARAMS		55
 #define DHCP_PARAM_SUBNET	1
 #define DHCP_PARAM_ROUTER	3
@@ -60,7 +64,7 @@ struct dhcp_pkt {
 	uint8_t hw;
 	uint8_t hw_len;
 	uint8_t hops;
-	uint32_t tid;
+	uint8_t tid[4];
 	uint16_t delay;
 	uint16_t flags;
 	uint8_t client_ip[4];
@@ -96,7 +100,7 @@ void dhcp_prepare_request(void)
 	DHCP_P->hw_len = 6;
 	DHCP_P->hops = 0;
 
-	DHCP_P->tid = dhcp_state.transaction_id;
+	memcpy(DHCP_P->tid, &dhcp_state.transaction_id, 4);
 	DHCP_P->delay = HTONS(0);
 	DHCP_P->flags = 0;
 	// Clear fields client_ip to bootp_file
@@ -155,6 +159,24 @@ void dhcp_addopt_server_id(void)
 }
 
 
+static void dhcp_finish(void)
+{
+	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_VENDOR_CLASS;
+	DHCP_OPT[dhcp_state.opt_ptr++] = sizeof(RC_VENDOR) - 1;
+	for (uint8_t i = 0; i < sizeof(RC_VENDOR) - 1; i++)
+		DHCP_OPT[dhcp_state.opt_ptr++] = RC_VENDOR[i];
+	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_PARAMS;
+	DHCP_OPT[dhcp_state.opt_ptr++] = 4;
+	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_PARAM_SUBNET;
+	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_PARAM_ROUTER;
+	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_PARAM_DNS;
+	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_VENDOR_INFO;
+	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_END;
+	while (dhcp_state.opt_ptr < 300 - sizeof(struct dhcp_pkt))
+		DHCP_OPT[dhcp_state.opt_ptr++] = 0;
+	uip_udp_send(sizeof(struct dhcp_pkt) + dhcp_state.opt_ptr);
+}
+
 void dhcp_send_discover(void)
 {
 	dhcp_prepare_request();
@@ -168,22 +190,7 @@ void dhcp_send_discover(void)
 	dhcp_addopt_request_ip();
 	dhcp_addopt_hostname();
 
-	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_PARAMS;
-	DHCP_OPT[dhcp_state.opt_ptr++] = 3;
-	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_PARAM_SUBNET;
-	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_PARAM_ROUTER;
-	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_PARAM_DNS;
-
-	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_END;
-	// Padding to 300 bytes
-	DHCP_OPT[dhcp_state.opt_ptr++] = 0;
-	DHCP_OPT[dhcp_state.opt_ptr++] = 0;
-	DHCP_OPT[dhcp_state.opt_ptr++] = 0;
-	DHCP_OPT[dhcp_state.opt_ptr++] = 0;
-	DHCP_OPT[dhcp_state.opt_ptr++] = 0;
-	DHCP_OPT[dhcp_state.opt_ptr++] = 0;
-
-	uip_udp_send(sizeof(struct dhcp_pkt) + dhcp_state.opt_ptr);
+	dhcp_finish();
 	dhcp_state.state = DHCP_DISCOVER_SENT;
 	timer_set(&dhcp_second, SYS_TICK_HZ);
 	dhcp_state.dhcp_timer = 30; // Timeout for discover
@@ -204,105 +211,94 @@ void dhcp_send_request(void)
 	dhcp_addopt_server_id();
 	dhcp_addopt_hostname();
 
-	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_PARAMS;
-	DHCP_OPT[dhcp_state.opt_ptr++] = 3;
-	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_PARAM_SUBNET;
-	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_PARAM_ROUTER;
-	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_PARAM_DNS;
-
-	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_END;
-	// Padding to 300 bytes
-	DHCP_OPT[dhcp_state.opt_ptr++] = 0;
-	DHCP_OPT[dhcp_state.opt_ptr++] = 0;
-	DHCP_OPT[dhcp_state.opt_ptr++] = 0;
-	DHCP_OPT[dhcp_state.opt_ptr++] = 0;
-	DHCP_OPT[dhcp_state.opt_ptr++] = 0;
-	DHCP_OPT[dhcp_state.opt_ptr++] = 0;
-
-	uip_udp_send(sizeof(struct dhcp_pkt) + dhcp_state.opt_ptr);
+	dhcp_finish();
 	dhcp_state.state = DHCP_REQUEST_SENT;
 	timer_set(&dhcp_second, SYS_TICK_HZ);
 	dhcp_state.dhcp_timer = 30; // Timeout for request
 }
 
 
-void ip_opt(__xdata uint8_t * ip)
+/* Validate the whole option envelope before changing any lease fields. */
+static uint8_t valid_opts(void)
 {
-	dhcp_state.opt_ptr++;
-	uint8_t len = DHCP_OPT[dhcp_state.opt_ptr++];
-	if (len >= 4)
-		memcpy(ip, &DHCP_OPT[dhcp_state.opt_ptr], 4);
-	 // There may be more than one IP option, such as 2 DNS servers advertised
-	dhcp_state.opt_ptr += len;
-}
-
-
-uint8_t long_opt(void)
-{
-	dhcp_state.opt_ptr++;
-	uint8_t len = DHCP_OPT[dhcp_state.opt_ptr++];
-	if (len < 4) {
-		dhcp_state.opt_ptr += len;
-		return 0;
+	uint16_t n = uip_len - sizeof(struct dhcp_pkt);
+	uint16_t i = 3;
+	while (i < n) {
+		uint8_t type = DHCP_OPT[i++];
+		if (type == DHCP_END)
+			return 1;
+		if (!type)
+			continue;
+		if (i == n)
+			return 0;
+		uint8_t len = DHCP_OPT[i++];
+		if (len > n - i)
+			return 0;
+		i += len;
 	}
-	long_value =  DHCP_OPT[dhcp_state.opt_ptr++];
-	long_value <<= 8;
-	long_value |= DHCP_OPT[dhcp_state.opt_ptr++];
-	long_value <<= 8;
-	long_value |= DHCP_OPT[dhcp_state.opt_ptr++];
-	long_value <<= 8;
-	long_value |= DHCP_OPT[dhcp_state.opt_ptr++];
-	dhcp_state.opt_ptr += len - 4;
-	return 1;
+	return 0;
 }
 
+static __xdata uint16_t vendor;
+static __xdata uint8_t vendor_size;
 
-void parse_opts(void)
+static void parse_opts(void)
 {
-	while (DHCP_OPT[dhcp_state.opt_ptr] && DHCP_OPT[dhcp_state.opt_ptr] != DHCP_END) {
-		switch(DHCP_OPT[dhcp_state.opt_ptr]) {
-		case DHCP_SUBNET_MASK:
-			ip_opt(&dhcp_state.subnet[0]);
-			break;
-		case DHCP_ROUTER:
-			ip_opt(&dhcp_state.router[0]);
-			break;
-		case DHCP_DNS:
-			ip_opt(&dhcp_state.dns[0]);
-			break;
-		case DHCP_SERVER_ID:
-			ip_opt(&dhcp_state.server[0]);
-			break;
-		case DHCP_BROADCAST:
-			ip_opt(&dhcp_state.broadcast[0]);
-			break;
-		case DHCP_LEASE:
-			if (long_opt())
-				dhcp_state.lease = long_value;
-			break;
-		case DHCP_REBIND:
-			if (long_opt())
-				dhcp_state.rebind = long_value;
-			break;
-		case DHCP_RENEWAL:
-			if (long_opt())
-				dhcp_state.renewal = long_value;
-			break;
-		case DHCP_END:
-			break;
-		default:
-			print_string("Unknown DHCP option: "); print_byte(DHCP_OPT[dhcp_state.opt_ptr]); write_char('\n');
-			dhcp_state.opt_ptr++;
-			dhcp_state.opt_ptr += DHCP_OPT[dhcp_state.opt_ptr];
-			dhcp_state.opt_ptr++;
+	uint16_t i = 3;
+	vendor = vendor_size = 0;
+	while (DHCP_OPT[i] != DHCP_END) {
+		uint8_t type = DHCP_OPT[i++];
+		if (!type)
+			continue;
+		uint8_t len = DHCP_OPT[i++];
+		__xdata uint8_t *v = DHCP_OPT + i;
+		if (type == DHCP_VENDOR_INFO) {
+			vendor_size = vendor ? 0 : len;
+			vendor = i;
+		} else if (len >= 4) {
+			switch (type) {
+			case DHCP_SUBNET_MASK: memcpy(dhcp_state.subnet, v, 4); break;
+			case DHCP_ROUTER: memcpy(dhcp_state.router, v, 4); break;
+			case DHCP_DNS: memcpy(dhcp_state.dns, v, 4); break;
+			case DHCP_SERVER_ID: memcpy(dhcp_state.server, v, 4); break;
+			case DHCP_BROADCAST: memcpy(dhcp_state.broadcast, v, 4); break;
+			case DHCP_LEASE:
+			case DHCP_REBIND:
+			case DHCP_RENEWAL:
+				long_value = 0;
+				for (uint8_t k = 0; k < 4; k++)
+					long_value = (long_value << 8) | v[k];
+				if (type == DHCP_LEASE)
+					dhcp_state.lease = long_value;
+				else if (type == DHCP_REBIND)
+					dhcp_state.rebind = long_value;
+				else
+					dhcp_state.renewal = long_value;
+				break;
+			}
 		}
+		i += len;
 	}
 }
 
+static void reset_lease_timing(void)
+{
+	dhcp_state.lease = 0;
+	dhcp_state.renewal = 0;
+	dhcp_state.rebind = 0;
+	dhcp_state.dhcp_timer = 0;
+}
 
 void parse_dhcp(void)
 {
-	if (DHCP_P->tid != dhcp_state.transaction_id)
+	/* uIP derives uip_len from the IP header. Require UDP to cover
+	 * exactly that payload before consuming any DHCP fields. */
+	__xdata struct uip_udpip_hdr *h = (__xdata struct uip_udpip_hdr *)&uip_buf[UIP_LLH_LEN];
+	if (h->udplen != HTONS(uip_len + UIP_UDPH_LEN) ||
+	    uip_len < sizeof(struct dhcp_pkt) + 4 ||
+	    DHCP_P->type != 2 || DHCP_P->hw != DHCP_HW_TYPE_ETH || DHCP_P->hw_len != 6 ||
+	    memcmp(DHCP_P->client_addr, uip_ethaddr.addr, 6) ||
+	    memcmp(DHCP_P->tid, &dhcp_state.transaction_id, 4) || !valid_opts())
 		return;
 	if (DHCP_P->cookie[0] != 0x63 || DHCP_P->cookie[1] != 0x82 || DHCP_P->cookie[2] != 0x53 || DHCP_P->cookie[3] != 0x63)
 		return;
@@ -310,7 +306,7 @@ void parse_dhcp(void)
 	dhcp_state.opt_ptr = 0;
 	if (DHCP_OPT[dhcp_state.opt_ptr++] != DHCP_MESSAGE_TYPE || DHCP_OPT[dhcp_state.opt_ptr++] != DHCP_MESSAGE_TYPE_LEN)
 		return;
-	if (DHCP_OPT[dhcp_state.opt_ptr] == DHCP_MESSAGE_OFFER) {
+	if (dhcp_state.state == DHCP_DISCOVER_SENT && DHCP_OPT[dhcp_state.opt_ptr] == DHCP_MESSAGE_OFFER) {
 		dhcp_state.opt_ptr++;
 		dhcp_state.current_ip[0] = DHCP_P->your_ip[0];
 		dhcp_state.current_ip[1] = DHCP_P->your_ip[1];
@@ -320,8 +316,11 @@ void parse_dhcp(void)
 		print_string("DHCP offer received for IP "); dhcp_print_ip(dhcp_state.current_ip);
 		write_char('\n');
 		dhcp_send_request();
-	} else if (DHCP_OPT[dhcp_state.opt_ptr++] == DHCP_MESSAGE_ACK) {
+	} else if (dhcp_state.state == DHCP_REQUEST_SENT && DHCP_OPT[dhcp_state.opt_ptr++] == DHCP_MESSAGE_ACK) {
+		/* Only this ACK supplies lease times, never an earlier offer or ACK. */
+		reset_lease_timing();
 		parse_opts();
+		controller_hint(DHCP_OPT + vendor, vendor_size);
 		print_string("DHCP ACK, our IP is "); dhcp_print_ip(dhcp_state.current_ip);
 		write_char('\n');
 		print_string("DHCP netmask "); dhcp_print_ip(dhcp_state.subnet);
@@ -346,6 +345,9 @@ void parse_dhcp(void)
 			dhcp_state.renewal = dhcp_state.lease / 2;
 		if (!dhcp_state.renewal)
 			dhcp_state.renewal = 60;
+		/* REQUEST_SENT also covers T1 retries. Keep using the leased
+		 * source for them until a new acquisition starts. */
+		dhcp_state.conn->zero_src = 0;
 		dhcp_state.state = DHCP_LEASING;
 		timer_set(&dhcp_second, SYS_TICK_HZ);
 		dhcp_state.dhcp_timer = dhcp_state.renewal > 0xffff ? 0xffff : dhcp_state.renewal;
@@ -361,10 +363,12 @@ void dhcp_start(void) __banked
 	 * runs the state machine too and the timers count down once per socket. */
 	if (dhcp_state.state != DHCP_OFF)
 		dhcp_stop();
+	reset_lease_timing();
 	uip_ipaddr(server, 255,255,255,255);
 	dhcp_state.conn = uip_udp_new(&server, HTONS(DHCPC_SERVER_PORT));
 	dhcp_state.current_ip[0] = dhcp_state.current_ip[1] = dhcp_state.current_ip[2] = dhcp_state.current_ip[3] = 0;
 	if(dhcp_state.conn) {
+		dhcp_state.conn->zero_src = 1;
 		uip_udp_bind(dhcp_state.conn, HTONS(DHCPC_CLIENT_PORT));
 	} else {
 		dbg_string("dhcp_start failed to set up socket\n");
@@ -372,7 +376,7 @@ void dhcp_start(void) __banked
 	}
 	get_random_32();
 	// Workaround SDCC bug 4070: dhcp_state.transaction_id = SFR_DATA_U32;
-	__xdata uint8_t * tid = &dhcp_state.transaction_id;
+	__xdata uint8_t *tid = (__xdata uint8_t *)&dhcp_state.transaction_id;
 	*tid++ = SFR_DATA_24;
 	*tid++ = SFR_DATA_16;
 	*tid++ = SFR_DATA_8;
@@ -383,6 +387,7 @@ void dhcp_start(void) __banked
 
 void dhcp_stop(void) __banked
 {
+	controller_hint(NULL, 0);
 	uip_udp_remove(dhcp_state.conn);
 	dhcp_state.state = DHCP_OFF;
 }

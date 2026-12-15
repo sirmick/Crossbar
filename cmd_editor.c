@@ -42,12 +42,14 @@ void cmd_editor_init(void) __banked
 	esc_st = 0;
 }
 
-/* the line from the cursor on, and a space over a deleted character; the
+/* Input may contain secrets. Echo line bytes only to the terminal,
+ * including redraw, recall and cursor movement.
+ * The line from the cursor on, and a space over a deleted character; the
  * terminal's cursor back where it was (BS works like cursor-left) */
 static void redraw(void)
 {
 	for (i = cursor; i < cmd_line_len; i++)
-		write_char(con_line[i]);
+		write_char_no_syslog(con_line[i]);
 	write_char(' ');
 	for (i = cursor; i <= cmd_line_len; i++)
 		write_char('\010');
@@ -69,7 +71,7 @@ static void show(void)			/* a recalled line: the prompt and it again, the cursor
 	om_prompt();
 	print_string("> ");
 	for (cursor = 0; cursor < cmd_line_len; cursor++)
-		write_char(con_line[cursor]);
+		write_char_no_syslog(con_line[cursor]);
 }
 
 static void recall(void)		/* the entry at h_at */
@@ -151,7 +153,7 @@ void cmd_edit(void) __banked
 			break;
 		case K_RIGHT:
 			if (cursor < cmd_line_len)
-				write_char(con_line[cursor++]);
+				write_char_no_syslog(con_line[cursor++]);
 			break;
 		case K_UP:
 			if (!h_on) {
@@ -213,7 +215,7 @@ void cmd_edit(void) __banked
 					con_line[i] = con_line[i - 1];
 				con_line[cursor] = c;
 				cmd_line_len++;
-				write_char(con_line[cursor++]);
+				write_char_no_syslog(con_line[cursor++]);
 				if (cursor < cmd_line_len)
 					redraw();
 			}

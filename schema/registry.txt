@@ -290,3 +290,7 @@ sobj 22 state.controller
 sfield 22.1 state.controller.status
 sfield 22.2 state.controller.peer
 sfield 22.3 state.controller.acks
+field 20.3 controller.address IPV4
+field 20.4 controller.port U16
+sfield 22.4 state.controller.address
+sfield 22.5 state.controller.port

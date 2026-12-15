@@ -9,6 +9,8 @@
  * as text and as bytes) and a fuzz loop (random lines; no crash, every
  * command ends in ok or err).
  */
+/* Before stdlib defines LITTLE_ENDIAN with a different value from uIP. */
+#include "uip/uip.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include "support.h"
@@ -375,17 +377,6 @@ uint8_t om_do_l2_delete(uint8_t idx)
 	return OM_OK;
 }
 /* state.mgmt, state.ntp, state.dns, state.loop (dhcp.c, ntp.c, dns.c, rtl837x_rldp.c) */
-uint8_t om_get_mgmt(uint8_t idx)
-{
-	static const uint8_t a[12] = { 192, 168, 2, 3, 255, 255, 255, 0, 192, 168, 2, 1 };
-	memset(&om_st.mgmt, 0, sizeof(om_st.mgmt));
-	memcpy(om_st.mgmt.ip, a, 4);
-	memcpy(om_st.mgmt.netmask, a + 4, 4);
-	memcpy(om_st.mgmt.gateway, a + 8, 4);
-	om_st.mgmt.dhcp_state = 4;
-	om_st.mgmt.dhcp_renew_s = 3600;
-	return OM_OK;
-}
 uint8_t om_get_ntp(uint8_t idx)
 {
 	memset(&om_st.ntp, 0, sizeof(om_st.ntp));
@@ -2997,13 +2988,29 @@ static void stps(void)
 }
 
 /* The controller shares the management VLAN and uses the control TX buffer. */
-#include "uip/uip.h"
 struct uip_eth_addr uip_ethaddr;
 uint8_t uip_buf[UIP_CONF_BUFFER_ALLOC_SIZE], ctl_buf[CTL_BUF_SIZE];
-uint16_t uip_len, ctl_len;
+uint16_t ctl_len;
+uint8_t rx_headers[16];
+void httpd_appcall(void) {}
 void ctl_output(void) {}
 
 #include "agent.h"
+#include "shared/dhcp_option.h"
+extern struct dhcp_state dhcp_state;
+volatile uint8_t SFR_DATA_24, SFR_DATA_16, SFR_DATA_8, SFR_DATA_0;
+volatile uint32_t ticks;
+unsigned short uip_rcv_wnd;
+char hostname[24];
+void get_random_32(void) {}
+void print_long(uint32_t v) {}
+void itoa_no_syslog(uint8_t v) {}
+void print_string_no_syslog(const char *p) {}
+void print_string_newline_no_syslog(const char *p) {}
+void ntp_callback(uint16_t port) {}
+void dns_callback(uint16_t port) {}
+void syslog_callback(uint16_t port) {}
+
 static void controller_cases(void)
 {
 	const uint8_t peer[6] = {2, 3, 4, 5, 6, 7};
@@ -3048,6 +3055,7 @@ static void controller_cases(void)
 	CHECK(tx->kind==RC_REGISTER, "registration");
 	*p = *tx;
 	p->kind=RC_ACK;
+	memset(p->key, 0, RC_KEY);
 	uip_buf[6]^=2;
 	controller_rx();
 	CHECK(strstr(run("get state.controller"), "connecting"), "ignore other controller");
@@ -3062,9 +3070,369 @@ static void controller_cases(void)
 	CHECK(!cfg_run.controller.passkey[0], "released");
 }
 
+static void option_cases(void)
+{
+	struct rc_endpoint ep = {{10,0,0,8}, 49400}, decoded;
+	uint8_t buf[26];
+	const uint8_t wire[] = {1,4,10,0,0,8,2,2,0xc0,0xf8,3,1,1};
+	CHECK(rc_option_encode(buf, &ep) == sizeof wire && !memcmp(buf, wire, sizeof wire),
+	      "network order option 43");
+	CHECK(rc_option_decode(buf, sizeof wire, &decoded) && decoded.port == ep.port &&
+	      !memcmp(decoded.ip, ep.ip, 4), "option roundtrip");
+	for (unsigned i = 0; i < sizeof wire; i++)
+		CHECK(rc_option_decode(buf, i, &decoded) == (i == 6 || i == 10), "truncated TLVs");
+	memcpy(buf+13, wire, 13);
+	for (unsigned i = 0; i < 3; i++)
+		CHECK(!rc_option_decode(buf+(int[]){0,6,10}[i], 26-(int[]){0,6,10}[i], &decoded),
+		      "duplicate known suboption");
+	uint8_t padded[] = {0,4,2,1,2,1,4,10,1,1,1,255,0};
+	CHECK(rc_option_decode(padded, sizeof padded, &decoded) && decoded.port == RC_PORT,
+	      "skip unknown, pad, end, default port");
+	buf[12]++;
+	CHECK(!rc_option_decode(buf, 13, &decoded), "version");
+	buf[8] = buf[9] = 0;
+	CHECK(!rc_option_decode(buf, 10, &decoded), "zero port");
+	buf[2] = 224;
+	CHECK(!rc_option_decode(buf, 6, &decoded), "multicast");
+}
+
+#define UDPH ((struct uip_udpip_hdr *)(uip_buf + UIP_LLH_LEN))
+#define DATA (uip_buf + UIP_LLH_LEN + UIP_IPUDPH_LEN)
+#define DGRAM ((struct rc_datagram *)DATA)
+static void input_udp(uint16_t src, uint16_t dst, uint16_t len)
+{
+	memset(UDPH, 0, sizeof(*UDPH));
+	UDPH->vhl = 0x45;
+	UDPH->proto = UIP_PROTO_UDP;
+	UDPH->srcport = HTONS(src);
+	UDPH->destport = HTONS(dst);
+	UDPH->udplen = HTONS(len + UIP_UDPH_LEN);
+	uip_ipaddr(UDPH->srcipaddr, 10,0,0,8);
+	memcpy(UDPH->destipaddr, uip_hostaddr, 4);
+	len += UIP_IPUDPH_LEN;
+	UDPH->len[0] = len >> 8;
+	UDPH->len[1] = len;
+	uip_len = UIP_LLH_LEN + len;
+}
+
+static void check_options(void)
+{
+	int vendor = 0, requested = 0;
+	for (unsigned i = 240; i+1+UIP_IPUDPH_LEN < uip_len && DATA[i] != 255; ) {
+		unsigned n = DATA[i+1];
+		if (DATA[i] == 60 && n == sizeof(RC_VENDOR)-1 && !memcmp(DATA+i+2, RC_VENDOR, n))
+			vendor = 1;
+		if (DATA[i] == 55 && memchr(DATA+i+2, 43, n))
+			requested = 1;
+		i += 2+n;
+	}
+	CHECK(vendor && requested, "DHCP vendor and parameter request");
+}
+
+static void poll_agent(unsigned seconds)
+{
+	while (seconds--)
+		controller_tick();
+	uip_udp_periodic(0);
+}
+
+static void check_bootstrap(const uint8_t fallback[4])
+{
+	CHECK(uip_len >= UIP_IPUDPH_LEN + 300 && UDPH->srcport == HTONS(68) &&
+	      !memcmp(UDPH->srcipaddr, (uint8_t[4]){0}, 4) &&
+	      !memcmp(uip_hostaddr, fallback, 4) && !UDPH->ipchksum,
+	      "DHCP uses zero source, preserves fallback and leaves IP checksum for NIC");
+	check_options();
+}
+
+static void saved_dhcp_boot(void)
+{
+	const uint8_t fallback[4] = {192,168,2,2};
+	const uint8_t lease[4] = {192,168,2,87};
+	uint8_t opt[] = {53,1,2,1,4,255,255,255,0,255};
+	expect("set mgmt.mode dhcp", "ok\n");
+	expect("apply", "ok\n");
+	expect("save", "ok\n");
+	controller_init();
+	uip_init();
+	boot();
+	memcpy(uip_hostaddr, fallback, 4);
+	/* This harness stubs om_apply_mgmt. Exercise the no-socket case
+	 * before starting the actual DHCP client with a queued REGISTER. */
+	poll_agent(3);
+	CHECK(!uip_len, "saved DHCP mode waits even if socket allocation failed");
+	dhcp_start();
+	uip_udp_periodic(0);
+	CHECK(!uip_len, "no queued registration during DHCP start");
+	uip_udp_periodic(1);
+	check_bootstrap(fallback);
+	poll_agent(5);
+	CHECK(!uip_len, "no registration while discovering");
+	DATA[0] = 2;
+	memcpy(DATA+16, lease, 4);
+	memcpy(DATA+240, opt, sizeof opt);
+	input_udp(67,68,240+sizeof opt);
+	uip_input();
+	check_bootstrap(fallback);
+	poll_agent(5);
+	CHECK(!uip_len, "no registration before ACK");
+	DATA[0] = 2;
+	opt[2] = 5;
+	memcpy(DATA+240, opt, sizeof opt);
+	input_udp(67,68,240+sizeof opt);
+	uip_input();
+	poll_agent(0);
+	CHECK(uip_len == UIP_IPUDPH_LEN + 52 && DGRAM->p.kind == RC_REGISTER &&
+	      !memcmp(UDPH->srcipaddr, lease, 4), "saved registration resumes from leased IP");
+	dhcp_state.dhcp_timer = 0;
+	uip_udp_periodic(1);
+	CHECK(uip_len >= UIP_IPUDPH_LEN + 300 && DATA[242] == 3 &&
+	      !memcmp(UDPH->srcipaddr, lease, 4), "T1 request keeps leased source");
+	poll_agent(5);
+	CHECK(uip_len == UIP_IPUDPH_LEN + 52 && DGRAM->p.kind == RC_REGISTER &&
+	      !memcmp(UDPH->srcipaddr, lease, 4), "registration remains active during renewal");
+	dhcp_stop();
+}
+
+/* Drive an actual renewal through uIP. The controller shares uip_buf,
+ * so keep a copy of the reply header for each injected datagram. */
+static void dhcp_renewal_cases(void)
+{
+	uint8_t initial[] = {53,1,2,51,4,0,0,14,16,43,6,1,4,10,0,0,8,255};
+	const uint8_t shorter[] = {53,1,5,51,4,0,0,0,20,43,6,1,4,10,0,0,9,255};
+	const uint8_t explicit_t1[] = {53,1,5,51,4,0,0,0,20,58,4,0,0,0,7,59,4,0,0,0,17,255};
+	uint8_t header[240];
+	struct dhcp_state before;
+	om_init();
+	controller_init();
+	uip_init();
+	dhcp_state.state = DHCP_OFF;
+	dhcp_start();
+	uip_udp_periodic(0);
+	DATA[0] = 2;
+	memcpy(DATA+16, (uint8_t[]){192,168,2,3}, 4);
+	memcpy(header, DATA, sizeof header);
+	memcpy(DATA+240, initial, sizeof initial);
+	input_udp(67,68,240+sizeof initial);
+	uip_input();
+	initial[2] = 5;
+	memcpy(DATA, header, sizeof header);
+	memcpy(DATA+240, initial, sizeof initial);
+	input_udp(67,68,240+sizeof initial);
+	uip_input();
+	CHECK(dhcp_state.lease == 3600 && dhcp_state.renewal == 1800 &&
+	      dhcp_state.dhcp_timer == 1800, "first ACK derives half-lease T1");
+	dhcp_state.dhcp_timer = 0;
+	uip_udp_periodic(0);
+	CHECK(dhcp_state.state == DHCP_REQUEST_SENT, "renewal in progress");
+	memcpy(&before, &dhcp_state, sizeof before);
+	for (int longer = 0; longer <= 1; longer++) {
+		memcpy(DATA, header, sizeof header);
+		memcpy(DATA+240, shorter, sizeof shorter);
+		input_udp(67,68,240+sizeof shorter);
+		/* Short declaration stops just before option 43. */
+		UDPH->udplen = HTONS(UIP_UDPH_LEN + 240 + (longer ? sizeof shorter + 1 : 9));
+		uip_input();
+		CHECK(!memcmp(&before, &dhcp_state, sizeof before),
+		      "inconsistent UDP length leaves DHCP state untouched");
+		for (int i=0; i<15; i++) controller_tick();
+		uip_udp_periodic(1);
+		CHECK(uip_len == UIP_IPUDPH_LEN + 52 && DGRAM->p.kind == RC_DISCOVER &&
+		      !memcmp(UDPH->destipaddr, initial+13, 4),
+		      "inconsistent UDP length leaves previous hint intact");
+	}
+	memcpy(DATA, header, sizeof header);
+	memcpy(DATA+240, shorter, sizeof shorter);
+	input_udp(67,68,240+sizeof shorter);
+	uip_input();
+	CHECK(dhcp_state.lease == 20 && dhcp_state.renewal == 10 &&
+	      dhcp_state.dhcp_timer == 10, "shorter lease recomputes omitted T1");
+	dhcp_state.dhcp_timer = 0;
+	uip_udp_periodic(0);
+	memcpy(DATA, header, sizeof header);
+	memcpy(DATA+240, explicit_t1, sizeof explicit_t1);
+	input_udp(67,68,240+sizeof explicit_t1);
+	uip_input();
+	CHECK(dhcp_state.renewal == 7 && dhcp_state.dhcp_timer == 7 &&
+	      dhcp_state.rebind == 17, "explicit T1 and T2 honored");
+	dhcp_start();
+	CHECK(!dhcp_state.lease && !dhcp_state.renewal && !dhcp_state.rebind &&
+	      !dhcp_state.dhcp_timer, "DHCP restart forgets previous lease timing");
+	dhcp_stop();
+}
+
+static void udp_cases(void)
+{
+	const uint8_t id[6] = {2,3,4,5,6,7};
+	uint8_t opt[] = {53,1,2,0,43,10,1,4,10,0,0,8,2,2,0xc0,0xf8,1,4,255,255,255,0,255};
+	uint8_t redirect[] = {1,4,10,0,0,9};
+	struct rc_datagram reply;
+	om_init();
+	controller_init();
+	uip_init();
+	memcpy(uip_ethaddr.addr, "\x02SMAC1", 6);
+	dhcp_state.state = DHCP_OFF;
+	const uint8_t fallback[4] = {192,168,10,247};
+	memcpy(uip_hostaddr, fallback, 4);
+	dhcp_start();
+	memset(ctl_buf, 0, sizeof ctl_buf);
+	for (int i=0; i<3; i++) controller_tick();
+	CHECK(((struct rc_packet *)(ctl_buf + RTL_FRAME_DESC_SIZE + 14))->kind == RC_DISCOVER,
+	      "L2 discovery still works without a lease or hint");
+	controller_hint(opt+6, 10);
+	for (int i=0; i<3; i++) controller_tick();
+	uip_udp_periodic(1);
+	CHECK(!uip_len, "no UDP discovery via fallback before DHCP ACK");
+	uip_udp_periodic(0);
+	check_bootstrap(fallback);
+	DATA[0] = 2;
+	memcpy(DATA+16, (uint8_t[]){192,168,2,3}, 4);
+	memcpy(DATA+240, opt, sizeof opt);
+	input_udp(67,68,240+sizeof opt-2);
+	uip_input();
+	CHECK(dhcp_state.state == DHCP_DISCOVER_SENT, "truncated DHCP option");
+	input_udp(67,68,240+sizeof opt);
+	uip_input();
+	CHECK(dhcp_state.state == DHCP_REQUEST_SENT, "DHCP offer");
+	check_bootstrap(fallback);
+	DATA[0] = 2;
+	opt[2] = 5;
+	memcpy(DATA+240, opt, sizeof opt);
+	input_udp(67,68,240+sizeof opt);
+	uip_input();
+	CHECK(dhcp_state.state == DHCP_LEASING, "DHCP lease");
+	for (int i=0; i<3; i++) controller_tick();
+	uip_udp_periodic(1);
+	CHECK(uip_len == UIP_IPUDPH_LEN + 52 && UDPH->srcport == HTONS(RC_CLIENT_PORT) &&
+	      UDPH->destport == HTONS(49400) && !memcmp(UDPH->destipaddr,opt+8,4) &&
+	      DGRAM->p.kind == RC_DISCOVER && !memcmp(DGRAM->mac,uip_ethaddr.addr,6) &&
+	      !memcmp(DGRAM->p.key,(uint8_t[32]){0},32) && !memcmp(DGRAM->p.reserved,(uint8_t[6]){0},6),
+	      "UDP discovery to DHCP endpoint without credentials");
+	reply = *DGRAM;
+	reply.p.kind = RC_OFFER;
+	memset(reply.p.key,'b',32);
+	memcpy(reply.p.reserved,id,6);
+	for (int i=0; i<11; i++) {
+		*DGRAM = reply;
+		input_udp(49400,RC_CLIENT_PORT,52);
+		switch (i) {
+		case 0: UDPH->srcipaddr[0]++; break;
+		case 1: UDPH->srcport++; break;
+		case 2: UDPH->udplen++; break;
+		case 3: DGRAM->mac[0]++; break;
+		case 4: DGRAM->p.reserved[0]++; break;
+		case 5: DGRAM->p.key[0]='G'; break;
+		case 6: DGRAM->p.version++; break;
+		case 7: DGRAM->p.kind=RC_ACK; break;
+		case 8: DGRAM->p.seq[1]++; break;
+		case 9: input_udp(49400,RC_CLIENT_PORT,51); break;
+		case 10: memset(DGRAM->p.reserved,0,6); break;
+		}
+		uip_input();
+		CHECK(strstr(run("get state.controller.status"),"searching"), "bad UDP offer ignored");
+	}
+	*DGRAM = reply;
+	input_udp(49400,RC_CLIENT_PORT,52);
+	uip_input();
+	controller_hint(redirect, sizeof redirect);
+	CHECK(strstr(run("get state.controller"), "address 10.0.0.8"), "offer pinned across renewal");
+	expect("do controller.accept", "ok\n");
+	expect("apply", "ok\n");
+	expect("save", "ok\n");
+	dhcp_stop();
+	controller_init();
+	uip_init();
+	boot();
+	CHECK(!memcmp(cfg_run.controller.peer,id,6) && cfg_run.controller.port == 49400,
+	      "saved UDP peer and port survive boot");
+	controller_hint(redirect, sizeof redirect);
+	poll_agent(3);
+	CHECK(DGRAM->p.kind == RC_REGISTER && !memcmp(DGRAM->p.key,reply.p.key,32) &&
+	      !memcmp(DGRAM->p.reserved,id,6) && !memcmp(UDPH->destipaddr,opt+8,4),
+	      "registration ignores DHCP redirect");
+	reply = *DGRAM;
+	poll_agent(5);
+	CHECK(DGRAM->p.seq[1] != reply.p.seq[1], "lost registration retry");
+	DGRAM->p.kind = RC_ACK;
+	input_udp(49400,RC_CLIENT_PORT,52);
+	uip_input();
+	memset(DGRAM->p.key,0,32);
+	DGRAM->p.reserved[1]++;
+	input_udp(49400,RC_CLIENT_PORT,52);
+	uip_input();
+	CHECK(strstr(run("get state.controller"),"connecting"), "ACK needs zero key and pinned ID");
+	memset(DGRAM->p.reserved,0,6);
+	input_udp(49400,RC_CLIENT_PORT,52);
+	uip_input();
+	CHECK(strstr(run("get state.controller"),"connecting"), "saved discovery rejects zero ID");
+	memcpy(DGRAM->p.reserved,id,6);
+	input_udp(49400,RC_CLIENT_PORT,52);
+	uip_input();
+	CHECK(strstr(run("get state.controller"),"online"), "UDP ACK");
+	poll_agent(30);
+	CHECK(DGRAM->p.kind == RC_HEARTBEAT && !memcmp(DGRAM->p.reserved,id,6), "pinned UDP heartbeat");
+	poll_agent(45);
+	CHECK(strstr(run("get state.controller"),"offline"), "offline after 75 seconds");
+	expect("do controller.release", "ok\n");
+	expect("apply", "ok\n");
+	expect("set controller.address 10.0.0.8", "ok\n");
+	CHECK(strstr(run("apply"),"err "), "static endpoint requires a key");
+	CHECK(!strcmp(run("set controller.passkey 0123456789abcdef0123456789abcdef"), "ok\n") &&
+	      !cmd_words_len, "secret set omitted from console history");
+	expect("apply", "ok\n");
+	CHECK(!strstr(run("get -d"),"controller."), "static binding excluded from exports");
+	for (int i = 0; i < 3; i++) controller_tick();
+	om_apply_st = E_CFGAPPLY_RUNNING;
+	uip_udp_periodic(0);
+	CHECK(!uip_len, "queued send waits for completed OM apply");
+	om_apply_st = E_CFGAPPLY_IDLE;
+	uip_udp_periodic(0);
+	CHECK(DGRAM->p.kind == RC_REGISTER && !memcmp(DGRAM->p.reserved,(uint8_t[6]){0},6) &&
+	      UDPH->destport == HTONS(RC_PORT), "static registration with zero ID and default port");
+	expect("set controller.port 49321", "ok\n");
+	expect("apply", "ok\n");
+	expect("save", "ok\n");
+	controller_init();
+	uip_init();
+	boot();
+	poll_agent(3);
+	CHECK(UDPH->destport == HTONS(49321) && DGRAM->p.kind == RC_REGISTER &&
+	      !memcmp(DGRAM->p.reserved,(uint8_t[6]){0},6), "static endpoint survives reboot");
+	DGRAM->p.kind = RC_ACK;
+	memset(DGRAM->p.key,0,32);
+	memcpy(DGRAM->p.reserved,id,6);
+	input_udp(49321,RC_CLIENT_PORT,52);
+	uip_input();
+	memset(DGRAM->p.reserved,0,6);
+	input_udp(49321,RC_CLIENT_PORT,52);
+	UDPH->srcipaddr[1]++;
+	uip_input();
+	input_udp(49322,RC_CLIENT_PORT,52);
+	uip_input();
+	CHECK(strstr(run("get state.controller"),"connecting"), "static ACK rejects new ID or endpoint");
+	input_udp(49321,RC_CLIENT_PORT,52);
+	uip_input();
+	CHECK(strstr(run("get state.controller"),"online"), "static zero ID ACK");
+	poll_agent(30);
+	CHECK(DGRAM->p.kind == RC_HEARTBEAT && !memcmp(DGRAM->p.reserved,(uint8_t[6]){0},6) &&
+	      UDPH->destport == HTONS(49321) && !memcmp(UDPH->destipaddr,opt+8,4),
+	      "static heartbeat retains zero ID and endpoint");
+	expect("set controller.address 192.168.2.255", "ok\n");
+	expect("apply", "ok\n");
+	poll_agent(3);
+	CHECK(!uip_len, "no credentials to directed broadcast");
+	expect("set controller.address 10.0.0.8", "ok\n");
+	saved_dhcp_boot();
+}
+
 int main(int argc, char **argv)
 {
 	(void)argc;
+	uip_ipaddr(uip_hostaddr, 192,168,2,3);
+	uip_ipaddr(uip_netmask, 255,255,255,0);
+	uip_ipaddr(uip_draddr, 192,168,2,1);
+	dhcp_state.state = DHCP_LEASING;
+	dhcp_state.dhcp_timer = 3600;
 	snprintf(out_dir, sizeof out_dir, "%s", argv[0]);
 	if (strrchr(out_dir, '/'))
 		*strrchr(out_dir, '/') = 0;
@@ -3087,6 +3455,9 @@ int main(int argc, char **argv)
 	help_flash();			/* binary() freed it: help reads it */
 	fuzz();
 	controller_cases();
+	option_cases();
+	dhcp_renewal_cases();
+	udp_cases();
 	printf("\n%d checks, %d failed\n", tests_run, tests_failed);
 	return tests_failed != 0;
 }
