@@ -29,3 +29,19 @@ Build from feat/om a79acca2. Keep the forwarding configuration, management addre
 Routed discovery and configured endpoints passed isolated Ethernet, DHCP, static peer, native daemon and M1 upgrade tests. The integrated firmware at ffcc7a63 passed both board gates. Kernel delivery of DHCP DISCOVER and REQUEST with source 0.0.0.0 was checked on both boots. On prolonged server loss the preexisting client can continue using an expired lease. Treat this implementation as isolated-lab only.
 
 The snapshot importer and enrolled defaults behavior are integrated. The test with KeepLink 044630af compared authenticated HTTP and serial exports, replayed settings through an intentionally cleared candidate, rechecked login after reboot and retained the operator's edited file. The local RC1 startup sector remains the ownership baseline. Import is an operator action and never deploys a configuration. No M2 flash or daemon change on Elder. Compact builds of the ownership change reached bank headroom warnings (minimum 1009 B KeepLink and 990 B SWGT024 in the clean gate run).
+
+## M3D integration checkpoint • 2026-12-15 UTC
+
+Integration af69ff0a combines the publisher at 38a90fc7 and delivery at
+452b187a. The native and QEMU MIPS end-to-end tests each delivered the
+expected 838 bytes to both simulated boards. They covered replacement
+during transfer, a queued read at completion and registry revocation.
+Publisher sanitizer tests, the recovery model and the KeepLink compact
+M1, DHCP, static peer and routed static simulator checks passed. See
+[routed-tests.md](routed-tests.md) for the repeatable commands.
+
+No firmware receiver or hardware deployment is included. The isolated
+transport provides no peer authentication. Keep Elder on M1. Before M3E,
+reconcile these results with the workspace plan and review the separate
+storage and rollback proposal in [recovery/README.md](recovery/README.md).
+Measure compact board headroom before implementing a receiver.
