@@ -111,10 +111,10 @@ def test_daemon(d, enter):
         def pace():
             time.sleep(max(0, next_probe - time.monotonic()))
 
-        def ignore(data, source=client, dest=SERVER):
+        def ignore(label, data, source=client, dest=SERVER):
             pace()
             source.sendto(data, (dest, PORT))
-            check(not select.select([client, wrong], [], [], .25)[0], "unexpected UDP reply")
+            check(not select.select([client, wrong], [], [], .25)[0], f"{label}: unexpected UDP reply")
 
         def exchange(data):
             nonlocal next_probe
@@ -127,13 +127,18 @@ def test_daemon(d, enter):
 
         req = packet(DISCOVER, 0x1234)
         with daemon(d, enter):
-            ignore(req, wrong)
-            ignore(req, dest=OTHER)
-            for bad in (req[:-1], req+b"x", b"X"+req[1:], req[:6]+b"X"+req[7:],
-                        req[:10]+b"\x02"+req[11:], packet(OFFER, 1), packet(ACK, 1),
-                        packet(DISCOVER, 1, b"a"*32), packet(DISCOVER, 1, peer=MAC),
-                        packet(REGISTER, 1)):
-                ignore(bad)
+            ignore("wrong client port", req, wrong)
+            ignore("wrong listener address", req, dest=OTHER)
+            for label, bad in (
+                ("truncated", req[:-1]), ("oversized", req+b"x"),
+                ("wrong MAC", b"X"+req[1:]), ("bad magic", req[:6]+b"X"+req[7:]),
+                ("wrong version", req[:10]+b"\x02"+req[11:]),
+                ("client OFFER", packet(OFFER, 1)), ("client ACK", packet(ACK, 1)),
+                ("DISCOVER with key", packet(DISCOVER, 1, b"a"*32)),
+                ("DISCOVER with ID", packet(DISCOVER, 1, peer=MAC)),
+                ("unprovisioned REGISTER", packet(REGISTER, 1)),
+            ):
+                ignore(label, bad)
             offer = exchange(req)
             *_, key, peer = WIRE.unpack(offer)
             check(re.fullmatch(b"[0-9a-f]{32}", key) and peer[0] & 3 == 2 and
@@ -141,20 +146,20 @@ def test_daemon(d, enter):
             check(exchange(req) == offer, "duplicate discovery rotated offer")
         with daemon(d, enter):
             check(exchange(req) == offer, "pending offer changed across restart")
-            ignore(packet(REGISTER, 2, key))
-            ignore(packet(HEARTBEAT, 2, key, peer))
-            ignore(packet(REGISTER, 2, key, MAC))
-            ignore(packet(REGISTER, 2, bytes(32), peer))
+            ignore("pending zero ID", packet(REGISTER, 2, key))
+            ignore("pending HEARTBEAT", packet(HEARTBEAT, 2, key, peer))
+            ignore("pending wrong ID", packet(REGISTER, 2, key, MAC))
+            ignore("pending missing key", packet(REGISTER, 2, bytes(32), peer))
             for kind in (REGISTER, REGISTER, HEARTBEAT):
                 check(exchange(packet(kind, 0x4321, key, peer)) ==
                       packet(ACK, 0x4321, peer=peer), "invalid ACK")
-            ignore(req)
+            ignore("owned DISCOVER", req)
         path = d / "registry" / MAC.hex() / "passkey"
         check(path.read_bytes() == key and not path.stat().st_mode & 0o077, "stored key")
         with daemon(d, enter):
             for kind in (REGISTER, HEARTBEAT):
-                ignore(packet(kind, 10, key))
-                ignore(packet(kind, 10, key, MAC))
+                ignore(f"discovered zero ID kind {kind}", packet(kind, 10, key))
+                ignore(f"discovered wrong ID kind {kind}", packet(kind, 10, key, MAC))
                 check(exchange(packet(kind, 11, key, peer)) == packet(ACK, 11, peer=peer),
                       "lost discovered ID after restart")
 
@@ -163,7 +168,7 @@ def test_daemon(d, enter):
         for base in (20, 30):
             with daemon(static, enter):
                 for seq, kind in enumerate((REGISTER, HEARTBEAT), base):
-                    ignore(packet(kind, seq, key, MAC))
+                    ignore(f"static nonzero ID kind {kind}", packet(kind, seq, key, MAC))
                     check(exchange(packet(kind, seq, key)) == packet(ACK, seq), "static ACK")
 
         # Even the correct credential cannot move a UDP enrollment to Ethernet.
@@ -180,7 +185,7 @@ def test_daemon(d, enter):
         with daemon(static, enter):
             controller = (static / "registry" / "controller-id").read_bytes()
             for kind in (REGISTER, HEARTBEAT):
-                ignore(packet(kind, 50, key, controller))
+                ignore(f"static learned ID kind {kind}", packet(kind, 50, key, controller))
             check(exchange(packet(REGISTER, 51, key)) == packet(ACK, 51), "static ID changed")
 
 
@@ -288,7 +293,15 @@ def lease(sock, tap, address, port, index):
     gw = socket.inet_aton(GW)
     for kind, name in ((1, "DISCOVER"), (3, "REQUEST")):
         phase = f"boot {index+1} DHCP {name}"
-        data = acquisition_packet(tap, phase, 90)
+        observed = acquisition_packet(tap, phase, 90)
+        sock.settimeout(3)
+        try:
+            data, source = sock.recvfrom(65535)
+        except TimeoutError:
+            raise AssertionError(f"{phase}: TAP saw packet but no UDP delivery within 3s") from None
+        check(source == ("0.0.0.0", 68), f"{phase}: UDP source {source[0]}:{source[1]}")
+        check(data == observed, f"{phase}: TAP and UDP payloads differ")
+        print(f"{phase} delivered", flush=True)
         check(data[28:34] == MAC and data[236:240] == b"\x63\x82\x53\x63",
               f"{phase}: bad client header")
         options = {}
@@ -331,9 +344,11 @@ def test_peer(d, args):
         dhcp.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"tap0\0")
         dhcp.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
 
-        def receive(kind, *, allow_offline=False):
+        def receive(kind, *, allow_offline=False, probe=None):
             name = {DISCOVER: "DISCOVER", REGISTER: "REGISTER", HEARTBEAT: "HEARTBEAT"}[kind]
             phase = f"boot {index+1} controller {name}"
+            if probe:
+                phase += f" after ACK with {probe}"
             ready = select.select([server, redirect, wrong_port], [], [], 90)[0]
             check(ready, f"{phase}: no packet within 90s including ARP resolution")
             check(redirect not in ready, f"{phase}: sent to alternate address")
@@ -388,19 +403,20 @@ def test_peer(d, args):
                     # Give each forged reply a fresh outstanding registration.
                     # A retry to the original endpoint proves the ACK was ignored.
                     bad_replies = (
-                        (redirect, lambda n: packet(ACK, n, peer=peer)),
-                        (wrong_port, lambda n: packet(ACK, n, peer=peer)),
-                        (server, lambda n: packet(ACK, n, peer=MAC if static else ZERO)),
-                        (server, lambda n: packet(ACK, n ^ 1, peer=peer)),
-                        (server, lambda n: packet(ACK, n, key, peer)),
-                        (server, lambda n: b"X" + packet(ACK, n, peer=peer)[1:]),
+                        ("wrong IP", redirect, lambda n: packet(ACK, n, peer=peer)),
+                        ("wrong port", wrong_port, lambda n: packet(ACK, n, peer=peer)),
+                        ("nonzero ID" if static else "zero ID", server,
+                         lambda n: packet(ACK, n, peer=MAC if static else ZERO)),
+                        ("wrong sequence", server, lambda n: packet(ACK, n ^ 1, peer=peer)),
+                        ("nonzero key", server, lambda n: packet(ACK, n, key, peer)),
+                        ("wrong MAC", server, lambda n: b"X" + packet(ACK, n, peer=peer)[1:]),
                     )
                     if not static:
-                        bad_replies += ((server, lambda n: packet(ACK, n, peer=MAC)),)
-                    for source, make_reply in bad_replies:
+                        bad_replies += (("wrong ID", server, lambda n: packet(ACK, n, peer=MAC)),)
+                    for probe, source, make_reply in bad_replies:
                         source.sendto(make_reply(seq), target)
-                        retry = receive(REGISTER)
-                        check(retry != seq, "retry reused sequence")
+                        retry = receive(REGISTER, probe=probe)
+                        check(retry != seq, f"retry reused sequence after ACK with {probe}")
                         seq = retry
                     state(cmd, "connecting")
                 server.sendto(packet(ACK, seq, peer=peer), target)

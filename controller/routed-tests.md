@@ -9,6 +9,7 @@ the console wrapper and TAP bridge. Use trusted local checkouts since these
 tests run as root.
 
 ```sh
+set -e
 make -B -C controller
 machine=KEEPLINK_KP_9000_9XHPML_V1_2
 make -j8 MACHINE="$machine" LAYOUT=compact
@@ -60,7 +61,10 @@ rejects nonzero IDs. DHCP rejects zero and mismatched nonzero IDs.
 
 On both boots a TAP packet socket checks the IPv4 source of DHCP DISCOVER
 and REQUEST before Linux input routing can discard an off-subnet packet.
-Both must originate at `0.0.0.0:68`. The fixture adds no fallback route
+Both must originate at `0.0.0.0:68`. Before sending either OFFER or ACK,
+the DHCP server must receive the same payload from that endpoint on its UDP
+socket within three seconds of observing the packet on TAP. A raw capture
+alone cannot prove kernel delivery. The fixture adds no fallback route
 for a stale address. On boot 2 it delays OFFER by six seconds, spanning
 the initial registration timer. It rejects switch UDP traffic from port
 49269 during acquisition through receipt of REQUEST. Allow up to 90 seconds
@@ -88,6 +92,11 @@ static restart but accepted a UDP owner's credential on Ethernet. That
 revision predates the mode file. Revision 08a861c0 passed the full daemon
 case and the existing Ethernet daemon test. The static-peer harness passed with a synthetic UDP switch. M1 rtlsim stopped
 at the unsupported `set controller.address`. These runs did not use M2 firmware.
+
+The supplied KeepLink 3d9fe6a4-dirty boot image passed the dhcp case with
+matching TAP and UDP observations on both boots, delayed OFFER, pinned
+registration, heartbeat loss and recovery. An isolated veth check with a
+bad IPv4 checksum failed at the UDP delivery assertion as expected.
 
 These are functional checks. They do not measure exact scheduler timing,
 prove interface binding against a second ingress link, exhaust malformed
