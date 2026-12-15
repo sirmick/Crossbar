@@ -1,0 +1,114 @@
+# M3E architecture review
+
+Baseline e08902b8 on controller/m3-integration. Startup replacement is required on small switches. Physical storage design remains open. The active checkout is rtlpg-controller with Git
+worktree ID rtlpg-m3-retry. The archived feat/controller plan at revision
+94 and this checkout's revision 80 both predate the [integration
+result](PLAN.md). The reconciled plan closes M3D and leaves M3T pending.
+Wash now coordinates M3E in separate worktrees.
+
+## Compact baseline
+
+Fresh builds from the checkpoint with the repo's patched SDCC, help on.
+Free bytes by bank from banks.txt, XDATA used from the application .mem,
+minimum observed unused internal stack from the firmware's paint counter.
+
+| Machine | OM_DBG | B1 | B2 | B3 | XDATA used | Stack left |
+|---|---:|---:|---:|---:|---:|---:|
+| KEEPLINK_KP_9000_9XHPML_V1_2 | 1 | 1009 | 1077 | 1037 | 25185 | 112 |
+| SWGT024_V2_0_UNMANAGED | 1 | 990 | 1017 | 1066 | 25185 | 112 |
+| KEEPLINK_KP_9000_9XHPML_V1_2 | 0 | 2291 | 2284 | 2303 | 25154 | 113 |
+| SWGT024_V2_0_UNMANAGED | 0 | 2268 | 2273 | 2287 | 25154 | 113 |
+
+Default application resident code and constants through XINIT end at
+0x3b18 exclusive, leaving 1256 B below 0x4000. Reserve that margin for
+resident needs. Each banked object must fit its placement. Disabling
+state.dbg buys 3755 B total but costs diagnostic coverage. The help blob
+has only 38 B free by default and 12 B with debug off. Check help size
+when adding schema rows. Both profiles report the same VERSION_SW at a
+given commit. Distinguish incompatible profiles before using build strings
+as schema identities.
+
+Default XDATA gap [0x6262,0xbfe0) is 23934 B before the fixed crash
+record. Two 4096 B arrays would leave 15742 B before new state. The map
+already includes running, candidate and rollback objects spaced 2432 B
+apart. Internal stack capacity is 151 B by default, 152 B without debug.
+Keep SHA workspace in XDATA. Verify stack paint under load.
+
+Reproduce in a clean checkout with the patched toolchain available.
+
+```sh
+for m in KEEPLINK_KP_9000_9XHPML_V1_2 SWGT024_V2_0_UNMANAGED; do
+    for dbg in 1 0; do
+        make -j8 MACHINE="$m" LAYOUT=compact OM_DBG="$dbg" || exit 1
+    done
+done
+```
+
+Boot each generated boot image with rtlsim --image IMAGE --cycles 0
+--quiet --board BOARD.json using the matching lowercase machine name,
+UART only, factory fixtures, no NIC. Issue the following, waiting for
+rolled_back after reading the trial hostname.
+
+```
+get sys.hostname
+set sys.hostname m3etest
+apply 2
+get sys.hostname
+get state.cfg.apply
+get sys.hostname
+get state.sched.task.ctrl
+get state.health
+get state.sched.task.cfg
+```
+
+Both simulated boards (RTL8373 2 MiB and RTL8372 512 KiB) in both
+profiles restored the original hostname, with zero hardware timeouts.
+Observed maxima were 165 us for unenrolled ctrl and 1204 us for cfg.
+These are light local transactions. The 50 ms scheduler overrun threshold
+is a ceiling. Measure worst-case decode, hash, network callbacks, full
+VLAN/LAG apply, undo, and concurrent control traffic separately.
+
+## Agreed direction and open design
+
+On 512 KiB switches a confirmed and successfully persisted managed
+configuration replaces startup. After a cold boot without the controller,
+the last durable forwarding settings must return. Preserve local ownership,
+credentials and recovery. Aim for the same semantics on 2 MiB.
+The M3C overlay model remains evidence for failure cases. Its volatile
+cold-boot fallback does not meet this requirement.
+
+Support IP-independent native Ethernet delivery in a shared broadcast
+domain and routed control with ordinary TFTP over UDP. Keep enrollment
+and heartbeat compatibility. Current M3D serves enrolled UDP peers only.
+Use common validation, trial, confirmation and persistence semantics.
+A working management VLAN and CPU path are still required for L2.
+An L2 acknowledgement alone cannot prove routed reachability.
+
+## First wave
+
+- M3EH measures incremental SHA-256 on both compact builds.
+- M3EP specifies the transport and transaction contract with synthetic
+  traces. Distinguish delivery, fresh activation grant, post-apply check-in
+  and verified persistence. Address lost replies and durable attempt state.
+- M3ES models power cuts during startup replacement on both geometries.
+  All 128 compact sectors have consumers. Account for independent loader
+  uploads, reset, release, upgrade, downgrade and local credential recovery.
+  Report infeasibility explicitly where a guarantee requires changing a
+  constraint. Never count L2 discovery as recovery of lost ownership.
+- M3EV explores strict RAM decoding with local protected fields restored.
+  Check canonical encoding, cross-field constraints and final merged size
+  before activation. Leave boot salvage behaviour and local edits intact.
+
+## Design gate
+
+Review evidence independently and discuss the physical storage and
+recovery contract with Mick before implementation. Resolve opt-in lifetime,
+confirmation authority, offline restart, uncertain persistence, failed
+undo, retry policy and bank budget. Reuse the cooperative OM transaction
+engine where safe. No automatic promotion by unrelated local saves.
+Keep Linux C11 and libc-only. No new runtime dependencies.
+
+M3EC, M3EF and M3EA cover controller, receiver and approved transaction
+integration. M3EI reviews the result before M3T isolated end-to-end
+failure injection. Synthetic fixtures only, fresh network namespaces
+for network tests, no physical writes or deployments. Elder stays on M1.
