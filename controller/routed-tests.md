@@ -1,0 +1,120 @@
+# Routed controller tests
+
+Run from the firmware repository root on Linux with Python 3, iproute2,
+util-linux, sudo and /dev/net/tun. Use a native daemon and the compact
+KeepLink **boot** image with the repository's default management subnet.
+Build rtlsim separately. The simulator cases accept `--ovs /home/mick/src/ovs-rtlpg`
+and `--tests /home/mick/src/rtlpg-tests` (the defaults). The latter supplies
+the console wrapper and TAP bridge. Use trusted local checkouts since these
+tests run as root.
+
+```sh
+set -e
+make -B -C controller
+machine=KEEPLINK_KP_9000_9XHPML_V1_2
+make -j8 MACHINE="$machine" LAYOUT=compact
+# Ask GNU Make for this build's filename, including any dirty suffix.
+image=$(make -s MACHINE="$machine" LAYOUT=compact \
+    --eval='print-boot: ; @echo $(BUILDDIR)/rtlplayground-boot-$(FILENAME_EXTENSION).bin' print-boot)
+test -f "$image" || exit 1
+sudo unshare --net python3 -B controller/daemon_test.py
+sudo unshare --net python3 -B controller/routed_test.py m1 "$image"
+sudo unshare --net python3 -B controller/routed_test.py daemon
+sudo unshare --net python3 -B controller/routed_test.py dhcp "$image"
+sudo unshare --net python3 -B controller/routed_test.py static-peer "$image"
+sudo unshare --net python3 -B controller/routed_test.py static "$image"
+```
+
+Give each command a fresh namespace. The runner checks for only loopback and
+a network namespace distinct from PID 1. It enables IPv4 forwarding there
+and creates a second unnamed namespace via unshare and nsenter. No physical
+link, host route, or external DHCP service participates. Temporary flash and
+registry files use a private directory. The runner sends static credentials
+over the simulator UART pipe and suppresses console transcripts. Treat the
+test network and flash as sensitive even with disposable tokens.
+
+| Case | What it exercises |
+| --- | --- |
+| m1 | TAP-local rtlpgd and rtlsim. Accept, apply, save, masking and online status before and after restarting both. |
+| daemon | A Python UDP client on 192.0.2.1 talks directly across veth to rtlpgd on 192.0.2.2. Checks listener selection against a second address, client port, malformed requests, allowlisted MAC, key, ID, sequence echo, duplicate discovery and registration, pending restart, ownership, heartbeat and static registration with zero ID. |
+| dhcp | Real rtlsim with a Python DHCP server and independent UDP peer. Checks option 60 and request for 43 in DISCOVER and REQUEST. The hint includes padding, an unknown TLV, address, nondefault port, version and end. Tests invalid replies, competing offers, local acceptance, lost ACK, retry, save, changed hint on reboot, heartbeat loss, offline and recovery. Allow several minutes for boot and firmware timers. |
+| static-peer | Real rtlsim with a Python UDP controller on an explicit nondefault port. Require zero-ID registration, rejection of invalid ACKs, saved endpoint and zero-ID registration and heartbeat after reboot. |
+| static | Real rtlsim on 192.168.10.247/24 via tap0 and 192.168.10.1 to rtlpgd across veth at 192.0.2.2. Preload the static registry, set address and passkey via CLI, apply and save, then restart both. Ethernet frames cannot cross the router. |
+
+The daemon fixture waits at least 1.05 seconds after receiving a reply
+before sending another probe, including probes that should go unanswered.
+This keeps the one-reply-per-monotonic-second limit from masking a failure.
+
+For static tests, create two private files in `registry/<12 lowercase MAC hex digits>/`.
+The fixture writes a 32-byte lowercase hex token to `passkey` and exactly
+`static` (six bytes) to `mode`, both 0600 with no newline. Static REGISTER
+and HEARTBEAT use a zero ID, echoed by ACK, even after daemon restart.
+The daemon case also tries the daemon's actual nonzero ID against this static
+record and expects silence. Discovered UDP registrations require the offered
+ID. The test rejects zero during pending registration and after restart,
+tries the same secret over Ethernet, then confirms the original UDP pin.
+
+Both independent simulator cases send one invalid ACK per registration
+and require another REGISTER with a fresh sequence at the original endpoint.
+They vary source address, port, ID, sequence, key and switch MAC. Static
+rejects nonzero IDs. DHCP rejects zero and mismatched nonzero IDs.
+
+On both boots a TAP packet socket checks the IPv4 source of DHCP DISCOVER
+and REQUEST before Linux input routing can discard an off-subnet packet.
+Both must originate at `0.0.0.0:68`. Before sending either OFFER or ACK,
+the DHCP server must receive the same payload from that endpoint on its UDP
+socket within three seconds of observing the packet on TAP. A raw capture
+alone cannot prove kernel delivery. The fixture adds no fallback route
+for a stale address. On boot 2 it delays OFFER by six seconds, spanning
+the initial registration timer. It rejects switch UDP traffic from port
+49269 during acquisition through receipt of REQUEST. Allow up to 90 seconds
+per DHCP message or controller packet (including gateway ARP) and 30 seconds
+for the CLI to report the lease after ACK. Failures identify the boot and
+packet phase without dumping packet contents.
+
+The DHCP peer uses 198.51.100.2 on the router's loopback so the switch must
+resolve its gateway. A new hint points at 198.51.100.3 after reboot. The
+test requires continued use of the original endpoint. The static case
+independently checks actual forwarding through the router to a second stack.
+
+## Baseline and limits
+
+At 89354674 the native build, compact KeepLink build, existing Ethernet
+daemon test and m1 case passed. A separate UDP echo smoke check passed across
+the veth. Both daemon and static stop at daemon startup on M1 because the
+extra IPv4 listener argument is unsupported. Before the source check, the dhcp case completed a lease
+and failed the vendor class / option request check on M1. The stricter
+fixture catches M1's boot 1 DISCOVER from 192.168.10.247 immediately. Run all cases on
+the merged M2 build before claiming UDP coverage.
+
+In an isolated daemon-only rerun, a2fd0258 passed paced discovery and
+static restart but accepted a UDP owner's credential on Ethernet. That
+revision predates the mode file. Revision 08a861c0 passed the full daemon
+case and the existing Ethernet daemon test. The static-peer harness passed with a synthetic UDP switch. M1 rtlsim stopped
+at the unsupported `set controller.address`. These runs did not use M2 firmware.
+
+The supplied KeepLink 3d9fe6a4-dirty boot image passed the dhcp case with
+matching TAP and UDP observations on both boots, delayed OFFER, pinned
+registration, heartbeat loss and recovery. An isolated veth check with a
+bad IPv4 checksum failed at the UDP delivery assertion as expected.
+
+These are functional checks. They do not measure exact scheduler timing,
+prove interface binding against a second ingress link, exhaust malformed
+DHCP encodings, or cover configuration import, cross-builds or hardware.
+
+## Upgrade an M1 binding
+
+To exercise an existing installation, supply the M1 compact **boot** image
+(cb5fda44) as the first argument and a plain M2 **application** image from
+the same KeepLink board as the second. Start with an empty namespace.
+
+```sh
+sudo unshare --net python3 -B controller/upgrade_test.py "$m1_boot" "$m2_application"
+```
+
+The test enrolls M1, saves, removes the temporary registry mode marker to
+reproduce a legacy daemon directory, and stages the new application at
+0x40000 in simulated flash. It checks the installed home bank, banked code,
+unchanged startup sector, original credential, zero skipped config records,
+export redaction and reconnection without another acceptance. This is a
+loader test starting from a completed upload. It never contacts Elder.
