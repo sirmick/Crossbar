@@ -1,8 +1,8 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 80
-legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulation, M3 compiler, TFTP and recovery model"
+revision = 23
+legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulation, M3D integrated at e08902b8, M3E architecture review"
 
 [[node]]
   id = "D"
@@ -10,7 +10,7 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   parent = "M1"
   body = "Small libc-only C service, explicit interface, file-backed per-switch registry, acceptance handshake, heartbeats, OpenWrt MIPS cross-build."
   state = "done"
-  revision = 3
+  revision = 2
 
 [[node]]
   id = "E"
@@ -19,7 +19,7 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   needs = ["D", "F"]
   body = "Keep original image and config, run daemon, install compact application, accept on the switch, verify restart persistence and live status."
   state = "done"
-  revision = 6
+  revision = 2
 
 [[node]]
   id = "F"
@@ -27,7 +27,7 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   parent = "M1"
   body = "Discover, pending, do controller.accept, reject and release, controller identity and heartbeat. Exercise on simulator before hardware."
   state = "done"
-  revision = 4
+  revision = 2
 
 [[node]]
   id = "M1"
@@ -35,7 +35,7 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   template = "milestone"
   body = "feat/controller from feat/om a79acca2. One physical switch, isolated management network. No configuration deployment or changes to forwarding."
   state = "done"
-  revision = 7
+  revision = 2
 
 [[node]]
   id = "M2"
@@ -44,7 +44,7 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   needs = ["M1"]
   body = "Controller/M2.md contract (controller/M2.md), 89354674. Review and simulate before touching Elder."
   state = "done"
-  revision = 59
+  revision = 2
 
 [[node]]
   id = "M3"
@@ -53,7 +53,7 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   needs = ["M2"]
   body = "controller/M3.md at f2a06d5a. Compile, serve and model recovery first. Simulated deployment gates precede hardware."
   state = "active"
-  revision = 60
+  revision = 2
 
 [[node]]
   id = "M4"
@@ -70,7 +70,7 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   needs = ["M2I"]
   body = "controller/M2C.md. Initial non-secret import and local ownership protections. Preserve RC1 startup as a local baseline, no remote writes."
   state = "done"
-  revision = 58
+  revision = 2
 
 [[node]]
   id = "M2D"
@@ -78,7 +78,7 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   parent = "M2"
   body = "C11, musl, stable controller ID, static credential enrollment, UDP and Ethernet. Tests and interface documentation."
   state = "done"
-  revision = 20
+  revision = 2
 
 [[node]]
   id = "M2F"
@@ -86,7 +86,7 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   parent = "M2"
   body = "Keep existing Ethernet; shared DHCP codec, endpoint binding, controller CLI, cooperative scheduled UDP. Respect SDCC budget."
   state = "done"
-  revision = 37
+  revision = 2
 
 [[node]]
   id = "M2I"
@@ -95,7 +95,7 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   needs = ["M2D", "M2F", "M2Q"]
   body = "Independent review. Native plus MIPS and both boards. Re-run physical M1 gate if bench changes."
   state = "done"
-  revision = 44
+  revision = 2
 
 [[node]]
   id = "M2Q"
@@ -103,7 +103,7 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   parent = "M2"
   body = "Reproducible rtlsim plus real daemon in isolated namespaces. Static and DHCP, negative cases and restarts. Keep M1 tests."
   state = "done"
-  revision = 41
+  revision = 2
 
 [[node]]
   id = "M2CF"
@@ -111,7 +111,7 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   parent = "M2C"
   body = "Protect owned baseline, explicit release and reset, no new sector reservations, host and SDCC tests."
   state = "done"
-  revision = 53
+  revision = 2
 
 [[node]]
   id = "M2CH"
@@ -119,7 +119,7 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   parent = "M2C"
   body = "C11 libc CLI, safe publication, negative and race tests. Cross-build MIPS."
   state = "done"
-  revision = 55
+  revision = 2
 
 [[node]]
   id = "M2CT"
@@ -128,7 +128,7 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   needs = ["M2CH", "M2CF"]
   body = "Save, snapshot, retry, preserve user changes, prove ownership on reboot. Document workflow."
   state = "done"
-  revision = 57
+  revision = 2
 
 [[node]]
   id = "M3A"
@@ -136,7 +136,7 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   parent = "M3"
   body = "Controller-side CLI, generated schema, MIPS, binary parity with Python and firmware."
   state = "done"
-  revision = 74
+  revision = 2
 
 [[node]]
   id = "M3B"
@@ -144,7 +144,7 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   parent = "M3"
   body = "One config.bin, isolated tests, no default listener. Shared C definition for receiver."
   state = "done"
-  revision = 69
+  revision = 2
 
 [[node]]
   id = "M3C"
@@ -152,25 +152,25 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   parent = "M3"
   body = "Executable NOR simulation including power cuts, failed registration, software upgrade and 512 KiB limits."
   state = "done"
-  revision = 80
+  revision = 2
 
 [[node]]
   id = "M3D"
   title = "Operator publishing and revision checks"
   parent = "M3"
   needs = ["M3A", "M3B"]
-  body = "Contract controller/M3D.md at 630a7b72. Explicit local publication and temporary read-only delivery for the isolated lab."
-  state = "active"
-  revision = 76
+  body = "Contract controller/M3D.md at 630a7b72. Explicit local publication and temporary read-only delivery for the isolated lab. Integrated 38a90fc7 and 452b187a at af69ff0a. Gates recorded in controller/PLAN.md at e08902b8."
+  state = "done"
+  revision = 2
 
 [[node]]
   id = "M3E"
-  title = "Firmware receive and managed overlay"
+  title = "Managed startup replacement and transport-independent receipt"
   parent = "M3"
   needs = ["M3C", "M3D"]
-  body = "Measure code footprint, cooperative transfer, validation and rollback. Keep loader and ownership safe."
-  state = "todo"
-  revision = 60
+  body = "See controller/M3E.md. Preserve local ownership and last confirmed forwarding across cold boots. Native L2 and routed UDP/TFTP. Storage design review with Mick before firmware persistence. Simulation only."
+  state = "active"
+  revision = 3
 
 [[node]]
   id = "M3T"
@@ -179,23 +179,23 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   needs = ["M3E"]
   body = "Power loss tests, failed confirmation, restart, rejected targets and upgrade. No hardware changes as part of simulation."
   state = "todo"
-  revision = 60
+  revision = 2
 
 [[node]]
   id = "M3DP"
   title = "Compile and publish atomically to enrolled device registry"
   parent = "M3D"
   body = "Native publisher, CRC and digest, device binding, revisions and bounded verified publication reader."
-  state = "active"
-  revision = 79
+  state = "done"
+  revision = 2
 
 [[node]]
   id = "M3DS"
   title = "Gate read-only TFTP on eligible UDP revision checks"
   parent = "M3D"
   body = "Daemon poll integration and isolated synthetic peer tests. Disabled by default."
-  state = "active"
-  revision = 78
+  state = "done"
+  revision = 2
 
 [[node]]
   id = "M3DX"
@@ -203,5 +203,91 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   parent = "M3D"
   needs = ["M3DP", "M3DS"]
   body = "Test with real compiler and daemon on virtual network. M1/M2 regression and MIPS checks."
+  state = "done"
+  revision = 2
+
+[[node]]
+  id = "M3EA"
+  title = "Managed apply, confirmation and persistence"
+  template = "step"
+  parent = "M3E"
+  needs = ["M3ER", "M3EF"]
+  body = "Implement approved recovery design in simulation. Include interrupted save and failed undo."
   state = "todo"
-  revision = 76
+  revision = 3
+
+[[node]]
+  id = "M3EC"
+  title = "Controller delivery and attempt ledger"
+  template = "step"
+  parent = "M3E"
+  needs = ["M3ER"]
+  body = "C11 libc-only implementation, synthetic and QEMU gates."
+  state = "todo"
+  revision = 3
+
+[[node]]
+  id = "M3EF"
+  title = "Cooperative dual transport firmware receiver"
+  template = "step"
+  parent = "M3E"
+  needs = ["M3ER"]
+  body = "Opt-in receipt, strict validation, timing and placement on both compact targets."
+  state = "todo"
+  revision = 3
+
+[[node]]
+  id = "M3EH"
+  title = "Bounded SHA-256 on both compact targets"
+  template = "step"
+  parent = "M3E"
+  body = "Incremental firmware digest, vectors, code and stack budget. No receiver integration yet."
+  state = "done"
+  revision = 23
+
+[[node]]
+  id = "M3EI"
+  title = "Independent review and integrated checks"
+  template = "step"
+  parent = "M3E"
+  needs = ["M3EC", "M3EA"]
+  body = "Review both transports, controller ledger, rollback and budgets before M3T."
+  state = "todo"
+  revision = 3
+
+[[node]]
+  id = "M3EP"
+  title = "Native L2 and routed transaction contract"
+  template = "step"
+  parent = "M3E"
+  body = "Specify common revision, activation and confirmation semantics plus native L2 blocks. Retain UDP/TFTP. Test with synthetic host traces."
+  state = "reported"
+  revision = 22
+
+[[node]]
+  id = "M3ER"
+  title = "Independent architecture review"
+  template = "step"
+  parent = "M3E"
+  needs = ["M3EH", "M3EP", "M3ES", "M3EV"]
+  body = "Review first wave and obtain owner decision before committing to storage and recovery."
+  state = "todo"
+  revision = 3
+
+[[node]]
+  id = "M3ES"
+  title = "Power-loss recovery feasibility"
+  template = "step"
+  parent = "M3E"
+  body = "Compare startup replacement options on both geometries in a host model. Preserve ownership, loader, updates, reset. No firmware writes."
+  state = "reported"
+  revision = 21
+
+[[node]]
+  id = "M3EV"
+  title = "Strict OM decode feasibility"
+  template = "step"
+  parent = "M3E"
+  body = "RAM RC1 strict validation and merged startup sizing. Preserve local decode, credentials and candidate isolation. Measure both boards."
+  state = "active"
+  revision = 20

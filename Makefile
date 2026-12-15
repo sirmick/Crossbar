@@ -160,8 +160,12 @@ CC_FLAGS += -DOM_HELP=$(OM_HELP)
 # rtlsim, the bench and the tests need it. schedtest has none
 OM_DBG ?= $(if $(SCHEDTEST),0,1)
 CC_FLAGS += -DOM_DBG=$(OM_DBG)
+# M3EH feasibility only. Keep both profiles out of the normal image path.
+ifneq ($(filter 1 sim,$(DIGEST)),)
+DIGEST_SUFFIX := -digest-$(DIGEST)
+endif
 ifndef BUILDDIR
-	BUILDDIR = output/$(MACHINE)$(if $(filter compact,$(LAYOUT)),-compact)$(if $(SCHEDTEST),-schedtest$(if $(ST_NEG),-$(ST_NEG))$(if $(ST_CRASH),-crash$(ST_CRASH)),$(if $(filter 0,$(OM_HELP)),-nohelp)$(if $(filter 0,$(OM_DBG)),-nodbg))
+	BUILDDIR = output/$(MACHINE)$(if $(filter compact,$(LAYOUT)),-compact)$(if $(SCHEDTEST),-schedtest$(if $(ST_NEG),-$(ST_NEG))$(if $(ST_CRASH),-crash$(ST_CRASH)),$(if $(filter 0,$(OM_HELP)),-nohelp)$(if $(filter 0,$(OM_DBG)),-nodbg))$(DIGEST_SUFFIX)
 endif
 
 CONFIG_STAMP := $(BUILDDIR)/.config
@@ -174,7 +178,7 @@ else
 endif
 
 VERSION_EXTENSION = v$(VERSION)-$(GIT_VERSION)
-FILENAME_EXTENSION = $(if $(SCHEDTEST),schedtest$(if $(ST_NEG),-$(ST_NEG))$(if $(ST_CRASH),-crash$(ST_CRASH))-)$(VERSION_EXTENSION)-$(MACHINE)$(if $(filter compact,$(LAYOUT)),-compact)
+FILENAME_EXTENSION = $(if $(SCHEDTEST),schedtest$(if $(ST_NEG),-$(ST_NEG))$(if $(ST_CRASH),-crash$(ST_CRASH))-)$(VERSION_EXTENSION)-$(MACHINE)$(if $(filter compact,$(LAYOUT)),-compact)$(DIGEST_SUFFIX)
 
 # Path and file name of the final image. BUILDDIR still holds the intermediate
 # objects and tools. OUTPUT_DIR is the destination directory. OUTPUT_PREFIX is
@@ -324,6 +328,11 @@ SRCS = \
 	timer.c \
 	udp_apps.c \
 	crypto/chacha20.c
+
+ifdef DIGEST_SUFFIX
+SRCS += crypto/digest.c
+CC_FLAGS += -DDIGEST_ENABLED$(if $(filter sim,$(DIGEST)), -DDIGEST_SIM)
+endif
 
 # RTL837x
 SRCS += \
@@ -538,7 +547,7 @@ $(OUTPUT): $(BUILDDIR)/rtlplayground.img $(DEFAULT_CFG) $(if $(HELP_BLOB),$(OM_G
 	$(if $(CONFIG_IN_IMAGE),tools/$(BUILDDIR)/fileadder -a $(CONFIG_LOCATION) -s $(IMAGESIZE) -d "$(DEFAULT_CFG)" "$@")
 	tools/$(BUILDDIR)/crc_calculator -u "$@"
 	python3 tools/check_layout.py --image "$@" $(LAYOUT_ARGS)
-	if [ -z "$(SCHEDTEST)" ] && [ "$(OUTPUT)" = "$(BUILDDIR)/rtlplayground-$(FILENAME_EXTENSION).bin" ]; then \
+	if [ -z "$(SCHEDTEST)$(DIGEST_SUFFIX)" ] && [ "$(OUTPUT)" = "$(BUILDDIR)/rtlplayground-$(FILENAME_EXTENSION).bin" ]; then \
 		ln -sf $(MACHINE)/rtlplayground-$(FILENAME_EXTENSION).bin "$(BUILDDIR)/../rtlplayground.bin"; \
 	fi
 

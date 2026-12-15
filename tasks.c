@@ -505,9 +505,26 @@ STEP(house, sec)
 }
 
 /* Timers, discovery, registration and heartbeat. Never holds uip_buf. */
+#ifdef DIGEST_SIM
+#include "crypto/digest.h"
+__xdata uint8_t digest_input[DIGEST_LIMIT], digest_output[32];
+__xdata uint16_t digest_size;
+volatile __xdata uint8_t digest_job;
+#endif
+
 TASK(ctrl, fixed, once)
 STEP(ctrl, tick)
 {
+#ifdef DIGEST_SIM
+	/* rtlsim mailbox. Run one slice per tick during a synthetic job. */
+	if (digest_job == 1)
+		digest_job = digest_begin(digest_input, digest_size) ? 2 : 4;
+	if (digest_job == 2) {
+		if (digest_step(digest_output))
+			digest_job = 3;
+		return STEP_SLEEP(S_CTRL_TICK, 5);
+	}
+#endif
 	controller_tick();
 	return STEP_SLEEP(S_CTRL_TICK, 1000);
 }
