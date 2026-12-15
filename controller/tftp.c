@@ -185,8 +185,13 @@ int tftp_step(struct tftp *s, uint64_t now)
 {
 	if (!s)
 		return 0;
-	if (s->transfer >= 0 && receive_one(s, s->transfer, now))
-		return -1;
+	if (s->transfer >= 0) {
+		if (receive_one(s, s->transfer, now))
+			return -1;
+		/* Let the owner withdraw this offer before any queued RRQ. */
+		if (s->transfer < 0)
+			return 0;
+	}
 	if (receive_one(s, s->listener, now))
 		return -1;
 	if (s->transfer >= 0 && now >= s->deadline)

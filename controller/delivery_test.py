@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from pathlib import Path
 import os
+import signal
 import socket
 import subprocess
 import tempfile
@@ -44,7 +45,7 @@ def running(*args):
     with subprocess.Popen(command + list(args), stdout=subprocess.PIPE) as proc:
         try:
             assert proc.stdout.readline().startswith(b'listening')
-            yield
+            yield proc
             assert proc.poll() is None
         finally:
             proc.terminate()
@@ -57,6 +58,24 @@ def silent(sock, msg, endpoint):
     except TimeoutError:
         return
     raise AssertionError('unexpected reply')
+
+
+def finish_with_queued_rrq(proc, tid, terminal):
+    # Put both sockets in the same poll wake, using another client port.
+    proc.send_signal(signal.SIGSTOP)
+    try:
+        assert os.WIFSTOPPED(os.waitpid(proc.pid, os.WUNTRACED)[1])
+        data.sendto(terminal, tid)
+        client.sendto(rrq, tftp)
+        time.sleep(.05)
+    finally:
+        proc.send_signal(signal.SIGCONT)
+    try:
+        client.recv(1024)
+    except TimeoutError:
+        closed()
+        return
+    raise AssertionError('queued RRQ reused the completed offer')
 
 
 def closed():
@@ -130,7 +149,7 @@ with tempfile.TemporaryDirectory() as tmp:
             silent(moved, rrq, tftp)
             closed()
         secret.write_bytes(key)
-        with running('1069'):
+        with running('1069') as proc:
             exchange(client, packet(3, key), ack)
             silent(data, query, server)
             for offset in (0, 6, 10, 11, 14, 46):
@@ -151,9 +170,17 @@ with tempfile.TemporaryDirectory() as tmp:
             assert len(block) == 516
             data.sendto(b'\0\4\0\1', tid)
             assert data.recvfrom(1024) == (b'\0\3\0\2\0', tid)
-            data.sendto(b'\0\4\0\2', tid)
-            time.sleep(.1)
-            closed()
+            finish_with_queued_rrq(proc, tid, b'\0\4\0\2')
+            time.sleep(1)
+            exchange(client, query, offer)
+            data.sendto(rrq, tftp)
+            block, tid = data.recvfrom(1024)
+            assert len(block) == 516
+            finish_with_queued_rrq(proc, tid, b'\0\5\0\0cancel\0')
+            time.sleep(1)
+            exchange(client, query, offer)
+            data.sendto(rrq, tftp)
+            assert len(data.recv(1024)) == 516
     # Retransmitting the same query must not move either deadline.
     with running('1069'):
         exchange(client, packet(4, key), ack)
