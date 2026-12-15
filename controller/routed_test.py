@@ -1,0 +1,344 @@
+"""Isolated controller protocol tests. See routed-tests.md for invocation."""
+import argparse
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import re
+import secrets
+import select
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+MAC = bytes.fromhex("00e04c900912")
+GW, CLIENT = "192.168.10.1", "192.168.10.247"
+SERVER, OTHER = "192.0.2.2", "192.0.2.3"
+PORT, SPORT = 49268, 49269
+WIRE = struct.Struct("!6s4sBBH32s6s")
+ZERO = bytes(6)
+DISCOVER, OFFER, REGISTER, HEARTBEAT, ACK = range(1, 6)
+
+
+def check(condition, why):
+    if not condition:
+        raise AssertionError(why)
+
+
+def packet(kind, seq, key=bytes(32), peer=ZERO):
+    return WIRE.pack(MAC, b"RTLC", 1, kind, seq, key, peer)
+
+
+def ip(*args):
+    subprocess.run(["ip", *args], check=True)
+
+
+@contextmanager
+def process(args, **kwargs):
+    p = subprocess.Popen(args, **kwargs)
+    try:
+        yield p
+    finally:
+        p.terminate()
+        try:
+            p.wait(3)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+
+
+@contextmanager
+def network():
+    check([n for _, n in socket.if_nameindex()] == ["lo"] and
+          not os.path.samefile("/proc/self/ns/net", "/proc/1/ns/net"),
+          "run inside a fresh unshare --net namespace")
+    ip("link", "set", "lo", "up")
+    # Keep an unnamed namespace alive without mounting anything under /run/netns.
+    with process(["unshare", "-n", "sh", "-c", "echo ready; exec sleep infinity"],
+                 stdout=subprocess.PIPE) as child:
+        check(child.stdout.readline() == b"ready\n", "namespace setup")
+        pid = str(child.pid)
+        enter = ["nsenter", "-n", "-t", pid, "-F"]
+        ip("link", "add", "uplink", "type", "veth", "peer", "name", "ctrl0", "netns", pid)
+        ip("addr", "add", "192.0.2.1/24", "dev", "uplink")
+        ip("link", "set", "uplink", "up")
+        for command in ("link set ctrl0 up", f"addr add {SERVER}/24 dev ctrl0",
+                        f"addr add {OTHER}/24 dev ctrl0", "route add default via 192.0.2.1"):
+            subprocess.run([*enter, "ip", *command.split()], check=True)
+        Path("/proc/sys/net/ipv4/ip_forward").write_text("1\n")
+        yield enter
+
+
+@contextmanager
+def daemon(d, enter, ethernet=False):
+    args = [HERE / "build/rtlpgd", "tap0" if ethernet else "ctrl0",
+            MAC.hex(":"), d / "registry", d / "run"]
+    if not ethernet:
+        args.append(SERVER)
+    with process([*enter, *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as p:
+        check(select.select([p.stdout], [], [], 5)[0] and
+              p.stdout.readline().startswith(b"listening"), "daemon startup")
+        yield
+        check(p.poll() is None, "daemon exited")
+
+
+def udp(address, port):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind((address, port))
+    return s
+
+
+def provision(d, key):
+    path = d / "registry" / MAC.hex() / "passkey"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(key)
+
+
+def test_daemon(d, enter):
+    with udp("192.0.2.1", SPORT) as client, udp("192.0.2.1", 0) as wrong:
+        client.settimeout(2)
+
+        def ignore(data, source=client, dest=SERVER):
+            source.sendto(data, (dest, PORT))
+            check(not select.select([client, wrong], [], [], .25)[0], "unexpected UDP reply")
+
+        def exchange(data):
+            client.sendto(data, (SERVER, PORT))
+            reply, addr = client.recvfrom(65535)
+            check(addr == (SERVER, PORT), "reply endpoint")
+            return reply
+
+        req = packet(DISCOVER, 0x1234)
+        with daemon(d, enter):
+            ignore(req, wrong)
+            ignore(req, dest=OTHER)
+            for bad in (req[:-1], req+b"x", b"X"+req[1:], req[:6]+b"X"+req[7:],
+                        req[:10]+b"\x02"+req[11:], packet(OFFER, 1), packet(ACK, 1),
+                        packet(DISCOVER, 1, b"a"*32), packet(DISCOVER, 1, peer=MAC),
+                        packet(REGISTER, 1)):
+                ignore(bad)
+            offer = exchange(req)
+            *_, key, peer = WIRE.unpack(offer)
+            check(re.fullmatch(b"[0-9a-f]{32}", key) and peer[0] & 3 == 2 and
+                  offer == packet(OFFER, 0x1234, key, peer), "invalid offer")
+            check(exchange(req) == offer, "duplicate discovery rotated offer")
+        with daemon(d, enter):
+            check(exchange(req) == offer, "pending offer changed across restart")
+            ignore(packet(REGISTER, 2, key, MAC))
+            ignore(packet(REGISTER, 2, bytes(32), peer))
+            for kind in (REGISTER, REGISTER, HEARTBEAT):
+                check(exchange(packet(kind, 0x4321, key, peer)) ==
+                      packet(ACK, 0x4321, peer=peer), "invalid ACK")
+            ignore(req)
+        path = d / "registry" / MAC.hex() / "passkey"
+        check(path.read_bytes() == key and not path.stat().st_mode & 0o077, "stored key")
+        static = d / "static"
+        provision(static, key)
+        with daemon(static, enter):
+            check(exchange(packet(REGISTER, 3, key)) == packet(ACK, 3), "static ACK")
+
+
+@contextmanager
+def boot(d, args, index):
+    os.environ["RTLSIM_OVS"] = str(args.ovs)
+    sys.path.insert(0, str(args.tests / "lib"))
+    from console import Console, PROMPT
+
+    flash = d / "flash"
+    if not index:
+        data = bytearray(args.image.read_bytes().ljust(0x200000, b"\xff"))
+        data[0x1fc000:0x1fc006] = MAC
+        flash.write_bytes(data)
+    sock = d / f"nic{index}"
+    c = Console(args.ovs / "build/rtlsim", args.image,
+                ["--flash", flash, "--board", args.ovs / "boards/keeplink_kp_9000_9xhpml_v1_2.json",
+                 "--nic", sock, "--nic-port", "1"])
+
+    def cmd(line):
+        # Never include console bytes or command arguments in diagnostics.
+        for b in (line + "\r").encode():
+            c.p.stdin.write(bytes([b]))
+            c.p.stdin.flush()
+            time.sleep(.006)
+        check(c.expect(PROMPT, 10), "CLI timeout")
+        reply, c.log = c.log, b""
+        if not line.startswith("get "):
+            check(b"ok\n" in reply, "CLI failed " + " ".join(line.split()[:2]))
+        return reply
+
+    try:
+        with process([sys.executable, "-B", args.tests / "net/tapbridge.py", sock, "tap0"]):
+            check(c.expect(PROMPT, 45), "boot timeout")
+            c.log = b""
+            yield cmd
+    finally:
+        c.close()
+
+
+def state(cmd, expected):
+    for _ in range(20):
+        if b"status " + expected.encode() + b"\n" in cmd("get state.controller"):
+            return
+        time.sleep(.5)
+    raise AssertionError("expected " + expected)
+
+
+def integrated(d, enter, args):
+    ethernet = args.case == "m1"
+    key = secrets.token_hex(16).encode()
+    if not ethernet:
+        provision(d, key)
+    for index in range(2):
+        with daemon(d, [] if ethernet else enter, ethernet), boot(d, args, index) as cmd:
+            if not index:
+                if ethernet:
+                    state(cmd, "pending")
+                    cmd("do controller.accept")
+                else:
+                    cmd("set controller.address " + SERVER)
+                    cmd("set controller.passkey " + key.decode())
+                cmd("apply")
+                cmd("save")
+            state(cmd, "online")
+            cfg = cmd("get controller")
+            key = (d / "registry" / MAC.hex() / "passkey").read_bytes()
+            check(b"passkey *" in cfg and key not in cfg, "passkey masking")
+            check("state=online" in (d / "run" / MAC.hex()).read_text(), "daemon offline")
+
+
+def lease(sock, address, port):
+    hint = (b"\x00\x09\x01x\x01\x04" + socket.inet_aton(address) +
+            b"\x02\x02" + struct.pack("!H", port) + b"\x03\x01\x01\xff")
+    gw = socket.inet_aton(GW)
+    advertised = True
+    for kind in (1, 3):
+        data, source = sock.recvfrom(4096)
+        check(source[1] == 68 and data[28:34] == MAC and data[236:240] == b"\x63\x82\x53\x63",
+              "DHCP client header")
+        options = {}
+        i = 240
+        while data[i] != 255:
+            tag = data[i]
+            i += 1
+            if tag:
+                size = data[i]
+                options[tag] = data[i+1:i+1+size]
+                i += size + 1
+        check(options[53] == bytes([kind]), "DHCP message type")
+        advertised &= options.get(60) == b"RTLPlayground" and 43 in options.get(55, b"")
+        reply = bytearray(data[:240])
+        reply[0] = 2
+        reply[16:20] = socket.inet_aton(CLIENT)
+        reply += (bytes([53, 1, 2 if kind == 1 else 5, 54, 4]) + gw +
+                  b"\x01\x04\xff\xff\xff\x00\x03\x04" + gw +
+                  b"\x33\x04\x00\x00\x0e\x10" + bytes([43, len(hint)]) + hint + b"\xff")
+        sock.sendto(reply.ljust(300, b"\0"), ("255.255.255.255", 68))
+    return advertised
+
+
+def test_dhcp(d, args):
+    # The independent peer lives off the switch subnet, on the gateway's loopback.
+    host, alt, port = "198.51.100.2", "198.51.100.3", 49321
+    for addr in (host, alt):
+        ip("addr", "add", addr + "/32", "dev", "lo")
+    key = secrets.token_hex(16).encode()
+    peer = bytes.fromhex("02aabbccddee")
+    target = (CLIENT, SPORT)
+    with udp("", 67) as dhcp, udp(host, port) as server, udp(alt, port) as redirect, \
+            udp(host, PORT) as wrong_port:
+        dhcp.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"tap0\0")
+        dhcp.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        dhcp.settimeout(45)
+
+        def receive(kind, *, allow_offline=False):
+            ready = select.select([server, redirect, wrong_port], [], [], 60)[0]
+            check(ready == [server], f"missing or misdirected packet kind {kind}")
+            raw, source = server.recvfrom(65535)
+            kind_seen, seq = WIRE.unpack(raw)[3:5]
+            if allow_offline and kind_seen == REGISTER:
+                kind = REGISTER
+            expected = packet(kind, seq) if kind == DISCOVER else packet(kind, seq, key, peer)
+            check(source == target and raw == expected, f"invalid packet kind {kind}")
+            return (kind, seq) if allow_offline else seq
+
+        for index in range(2):
+            with boot(d, args, index) as cmd:
+                if not index:
+                    cmd("set mgmt.mode dhcp")
+                    cmd("apply")
+                advertised = lease(dhcp, alt if index else host, port)
+                time.sleep(.5)
+                check(b"leasing" in cmd("get state.mgmt.dhcp.state"), "DHCP lease")
+                check(advertised, "DHCP vendor class / option request")
+                if not index:
+                    seq = receive(DISCOVER)
+                    offer = packet(OFFER, seq, key, peer)
+                    wrong_port.sendto(offer, target)
+                    redirect.sendto(offer, target)
+                    for bad in (offer[:-1], offer+b"x", packet(OFFER, seq ^ 1, key, peer),
+                                packet(OFFER, seq, b"G"*32, peer), packet(OFFER, seq, key)):
+                        server.sendto(bad, target)
+                    state(cmd, "searching")
+                    server.sendto(offer, target)
+                    state(cmd, "pending")
+                    server.sendto(packet(OFFER, seq, b"f"*32, MAC), target)
+                    cmd("do controller.accept")
+                    cmd("apply")
+                    cmd("save")
+                seq = receive(REGISTER)
+                ack = packet(ACK, seq, peer=peer)
+                if not index:
+                    redirect.sendto(ack, target)
+                    wrong_port.sendto(ack, target)
+                    for bad in (packet(ACK, seq ^ 1, peer=peer), packet(ACK, seq, peer=MAC),
+                                packet(ACK, seq, key, peer), b"X"+ack[1:]):
+                        server.sendto(bad, target)
+                    state(cmd, "connecting")
+                    retry = receive(REGISTER)
+                    check(retry != seq, "retry reused sequence")
+                    ack = packet(ACK, retry, peer=peer)
+                server.sendto(ack, target)
+                state(cmd, "online")
+                if index:
+                    receive(HEARTBEAT)
+                    # Withhold all replies through the liveness timeout.
+                    for _ in range(20):
+                        kind, seq = receive(HEARTBEAT, allow_offline=True)
+                        if kind == REGISTER:
+                            break
+                    check(kind == REGISTER, "no re-registration after heartbeat loss")
+                    state(cmd, "offline")
+                    server.sendto(packet(ACK, seq, peer=peer), target)
+                    state(cmd, "online")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("case", choices=["daemon", "m1", "static", "dhcp"])
+    parser.add_argument("image", nargs="?", type=Path)
+    parser.add_argument("--ovs", type=Path, default=Path("/home/mick/src/ovs-rtlpg"))
+    parser.add_argument("--tests", type=Path, default=Path("/home/mick/src/rtlpg-tests"))
+    args = parser.parse_args()
+    if args.case != "daemon" and not args.image:
+        parser.error("compact boot image required")
+    os.umask(0o077)
+    with network() as enter, tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        if args.case == "daemon":
+            test_daemon(d, enter)
+        else:
+            ip("tuntap", "add", "dev", "tap0", "mode", "tap")
+            ip("link", "set", "tap0", "address", "02:00:00:00:00:25", "up")
+            ip("addr", "add", GW + "/24", "dev", "tap0")
+            if args.case == "dhcp":
+                test_dhcp(d, args)
+            else:
+                integrated(d, enter, args)
+    print("PASS", args.case)
+
+
+if __name__ == "__main__":
+    main()
