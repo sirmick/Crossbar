@@ -17,7 +17,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
-#include "../shared/controller.h"
+#include "delivery.h"
 
 struct frame {
 	uint8_t dst[6], src[6], type[2];
@@ -140,7 +140,28 @@ static int unicast(struct in_addr ip)
 	return first && first!=127 && first<224;
 }
 
-static int udp_socket(const char *iface, const char *address)
+/* Retain the interface snapshot only for opt-in delivery. */
+static struct ifaddrs *addresses;
+
+static int suitable(const char *iface, struct in_addr peer)
+{
+	for (struct ifaddrs *a=addresses;a;a=a->ifa_next) {
+		if (!a->ifa_addr || a->ifa_addr->sa_family!=AF_INET ||
+		    strcmp(a->ifa_name,iface)) continue;
+		uint32_t ip=((struct sockaddr_in *)a->ifa_addr)->sin_addr.s_addr;
+		if (ip==peer.s_addr) return 0;
+		if ((a->ifa_flags & IFF_BROADCAST) && a->ifa_broadaddr &&
+		    ((struct sockaddr_in *)a->ifa_broadaddr)->sin_addr.s_addr==peer.s_addr)
+			return 0;
+		if (!a->ifa_netmask) continue;
+		uint32_t mask=((struct sockaddr_in *)a->ifa_netmask)->sin_addr.s_addr;
+		if (ntohl(~mask)>1 &&
+		    (peer.s_addr==(ip | ~mask) || peer.s_addr==(ip & mask))) return 0;
+	}
+	return 1;
+}
+
+static int udp_socket(const char *iface, const char *address, struct delivery *d)
 {
 	struct sockaddr_in local={.sin_family=AF_INET,.sin_port=htons(RC_PORT)};
 	if (inet_pton(AF_INET,address,&local.sin_addr)!=1 || !unicast(local.sin_addr)) {
@@ -155,7 +176,10 @@ static int udp_socket(const char *iface, const char *address)
 		    ((struct sockaddr_in *)a->ifa_addr)->sin_addr.s_addr==local.sin_addr.s_addr)
 			found=1;
 	}
-	freeifaddrs(list);
+	if (d->port) {
+		addresses=list;
+		d->local=local.sin_addr;
+	} else freeifaddrs(list);
 	if (!found) {
 		fprintf(stderr,"IPv4 address missing on selected interface\n");
 		exit(2);
@@ -172,12 +196,21 @@ int main(int argc,char **argv)
 {
 	uint8_t peer[6], key[RC_KEY], self[6];
 	char extra;
-	if ((argc!=5 && argc!=6) || !argv[1][0] || strlen(argv[1])>=IFNAMSIZ || strlen(argv[2])!=17 ||
+	if ((argc<5 || argc>7) || !argv[1][0] || strlen(argv[1])>=IFNAMSIZ || strlen(argv[2])!=17 ||
 	    sscanf(argv[2],"%2hhx:%2hhx:%2hhx:%2hhx:%2hhx:%2hhx%c",
 	           peer,peer+1,peer+2,peer+3,peer+4,peer+5,&extra)!=6 ||
 	    (peer[0]&1) || !memcmp(peer,(uint8_t[6]){0},6)) {
-		fprintf(stderr,"usage: rtlpgd INTERFACE SWITCH-MAC PRIVATE-DIR RUNTIME-DIR [BIND-IPV4]\n");
+		fprintf(stderr,"usage: rtlpgd INTERFACE SWITCH-MAC PRIVATE-DIR RUNTIME-DIR [BIND-IPV4 [TFTP-PORT]]\n");
 		return 2;
+	}
+	unsigned long port=0;
+	if (argc==7) {
+		port=strtoul(argv[6],NULL,10);
+		if (strspn(argv[6],"0123456789")!=strlen(argv[6]) ||
+		    port<1024 || port>65535 || port==RC_PORT || port==RC_CLIENT_PORT) {
+			fprintf(stderr,"invalid TFTP port\n");
+			return 2;
+		}
 	}
 	umask(077);
 	setvbuf(stdout,NULL,_IOLBF,0);
@@ -210,8 +243,10 @@ int main(int argc,char **argv)
 	if (owned && mode==UNBOUND) mode=L2; /* Existing M1 registry. */
 	uint8_t controller[6]={0};
 	int udp=-1;
-	if (argc==6) {
-		udp=udp_socket(argv[1],argv[5]);
+	struct delivery delivery={.iface=argv[1],.registry_path=argv[3],.device=id,
+		.registry=registry,.dir=dir,.port=port,.mac=peer,.key=key};
+	if (argc>=6) {
+		udp=udp_socket(argv[1],argv[5],&delivery);
 		controller_id(registry,controller,mode==UDP);
 	}
 	int s=socket(AF_PACKET,SOCK_RAW,0);
@@ -223,12 +258,14 @@ int main(int argc,char **argv)
 		.sll_ifindex=(int)if_nametoindex(argv[1]),.sll_halen=6};
 	if (!addr.sll_ifindex || bind(s,(void*)&addr,sizeof addr)) die("bind");
 	memcpy(addr.sll_addr,peer,6);
-	struct pollfd poller[2]={{.fd=s,.events=POLLIN},{.fd=udp,.events=POLLIN}};
+	struct pollfd poller[4]={{.fd=s,.events=POLLIN},{.fd=udp,.events=POLLIN}};
 	long long seen=0, last_send[2]={-1,-1};
 	unsigned count=0;
 	int dirty=1, online=0, routed=0;
 	printf("listening %s for %s\n",argv[1],id);
-	for (;;) {
+	/* Process control first, including a possible peer change. Every
+	 * continue then services the transport with fresh eligibility. */
+	for (;;delivery_step(&delivery)) {
 		if (online && now()-seen>=75) { online=0; dirty=1; }
 		if (dirty) {
 			char status[192];
@@ -238,25 +275,31 @@ int main(int argc,char **argv)
 			printf("%s %s checkins=%u\n",id,state,count);
 			dirty=0;
 		}
-		int r=poll(poller,2,1000);
+		int timeout=delivery_prepare(&delivery,poller+2);
+		int r=poll(poller,4,timeout);
 		if (r<0 && errno==EINTR) continue;
 		if (r<0 || (poller[0].revents & (POLLERR|POLLHUP|POLLNVAL))) die("poll");
-		if (!r) continue;
+		if (!poller[0].revents && !poller[1].revents) continue;
 		/* Alternate when both sockets are busy. A lost UDP reply can
 		 * produce an asynchronous ICMP error on the next receive. */
 		routed=poller[1].revents && (!poller[0].revents || !routed);
 		struct sockaddr_in source;
 		socklen_t len=sizeof source;
 		struct frame f;
-		struct rc_datagram datagram;
+		struct rc_query query;
+		struct rc_datagram *datagram=&query.control;
 		struct rc_packet *p;
 		if (routed) {
-			ssize_t n=recvfrom(udp,&datagram,sizeof datagram,MSG_TRUNC,
+			ssize_t n=recvfrom(udp,&query,sizeof query,MSG_TRUNC,
 			                   (void*)&source,&len);
-			if (n!=sizeof datagram || len!=sizeof source || source.sin_family!=AF_INET ||
+			if ((n!=sizeof *datagram && n!=sizeof query) || len!=sizeof source || source.sin_family!=AF_INET ||
 			    !unicast(source.sin_addr) || source.sin_port!=htons(RC_CLIENT_PORT) ||
-			    memcmp(peer,datagram.mac,6)) continue;
-			p=&datagram.p;
+			    memcmp(peer,datagram->mac,6) || !suitable(argv[1],source.sin_addr)) continue;
+			if (n==sizeof query) {
+				delivery_query(&delivery,udp,&source,&query);
+				continue;
+			}
+			p=&datagram->p;
 		} else {
 			ssize_t n=recv(s,&f,sizeof f,MSG_TRUNC);
 			if (n<0 && errno!=EINTR) die("recv");
@@ -302,8 +345,11 @@ int main(int argc,char **argv)
 		} else continue;
 		ssize_t sent;
 		if (routed) {
-			datagram.p=response;
-			sent=sendto(udp,&datagram,sizeof datagram,0,(void*)&source,len);
+			datagram->p=response;
+			sent=sendto(udp,datagram,sizeof *datagram,0,(void*)&source,len);
+			if (port && response.kind==RC_ACK)
+				delivery_checkin(&delivery,source.sin_addr,mode==UDP?controller:zero,
+				                 mode==STATIC_UDP,sent==sizeof *datagram ? (seen+75)*1000 : 0);
 		} else {
 			struct frame reply={.type={RC_TYPE>>8,(uint8_t)RC_TYPE},.p=response};
 			memcpy(reply.src,self,6);
