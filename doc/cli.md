@@ -21,14 +21,14 @@ err port.3.pvid: 0-4094
 
 | Verb | Does |
 |---|---|
-| `get [path]` | Every field under the path, from running (what the switch does now). No path: the top-level names. `get -c path`: from the candidate. `get -d [path]`: only what differs from the default. `get -s`: the saved config (flash), all of it. `get -a path`: the bulky objects too (below). |
+| `get [path]` | Every field under the path, from running (what the switch does now). No path: the top-level names. `get -c path`: from the candidate. `get -d [path]`: only what differs from the default. `get -s`: the saved config without secrets or the controller binding. `get -a path`: the bulky objects too (below). |
 | `set path value` | Changes the candidate. A wildcard index sets every instance: `set port.*.eee off`. `set path` alone empties a text field (`set sys.hostname`: derived again). The value's type and range are checked at once. |
 | `del path` | A field back to its default, in the candidate. |
 | `diff` | The candidate against running: `- path old` and `+ path new` lines. `diff -s`: running against saved (what `save` would write). |
 | `apply [seconds]` | Checks the whole candidate, then makes it running, object by object. With seconds: a confirm window (below). |
 | `confirm` | Keeps a change applied with a window. |
 | `discard` | Candidate back to running. |
-| `load saved\|default` | The saved config, or the factory default, into the candidate; then `diff`, `apply`. |
+| `load saved\|default` | Replace the candidate with saved settings or defaults (see ownership below), then `diff`, `apply`. |
 | `save` | Running to flash. Refused while the candidate differs (`err save: apply or discard first`) or a window is open. |
 | `do path [arg]` | An action, now: `do sys.reset`, `do sys.factory_reset`, `do port.3.cabletest`, `do mgmt.dhcp_renew`, `do ntp.sync`, `do sched.clear`, `do l2.delete K`, `do dns.lookup NAME`. |
 
@@ -87,12 +87,19 @@ ok
 ## Save, load, the factory default
 
 The saved config is the fields that differ from the default, as binary
-records in one flash sector. Everywhere you see it, it's text: `get -s`, and
-`GET /config` on the web. A restore is those lines posted back, then `apply`
-and `save`.
+records in one flash sector. The text export from `get -s` omits secrets and
+the controller binding. To restore ordinary settings, run `load default`,
+replay the exported fields with `set` and any `del vlan.N` lines as written,
+then review `diff`, `apply` and `save`.
 
-- `do sys.factory_reset` writes the factory default and resets. To see the
-  difference first: `load default`, `diff`, then `apply` and `save`.
+- On an enrolled switch, even offline, `load default` keeps the running
+  controller binding and web password. It replaces pending edits, including
+  a staged release. On an unowned switch it loads all defaults.
+- To release ownership locally, finish or discard pending changes, then run
+  `do controller.release`, `apply` and `save`. The web password stays in place.
+- `do sys.factory_reset` and the factory reset button procedure write the
+  full factory configuration and reset the switch. This clears enrollment
+  and restores the factory web password with the stock image.
 - `load saved` + `apply` drops unsaved changes.
 - The factory default is the board's `config.txt` at build time (the address
   192.168.10.247/24, gateway .10.1), over the schema's defaults. A switch whose

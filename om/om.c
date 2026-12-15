@@ -3234,8 +3234,17 @@ static uint8_t bin_line(void)
 		}
 		if (l_rec) {
 			l_rec = load_step();
-			if (!l_rec && j_mode == J_LOAD)
+			if (!l_rec && j_mode == J_LOAD) {
+#ifdef O_CFG_CONTROLLER
+				/* Ordinary load default replaces pending edits. Keep the
+				 * active local credentials before counting differences. */
+				if (!l_saved && cfg_run.controller.passkey[0]) {
+					memcpy(&cfg_cand.controller, &cfg_run.controller, sizeof(cfg_run.controller));
+					memcpy(cfg_cand.web.password, cfg_run.web.password, sizeof(cfg_run.web.password));
+				}
+#endif
 				pend_start();
+			}
 			return 1;
 		}
 		if (j_mode == J_LOAD)
