@@ -1,8 +1,8 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 59
-legend = "M1 • Adopt Elder’s KeepLink from its local CLI and maintain a registered heartbeat. C11 controller + cooperative OM firmware."
+revision = 63
+legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulation, M3 compiler, TFTP and recovery model"
 
 [[node]]
   id = "D"
@@ -51,9 +51,9 @@ legend = "M1 • Adopt Elder’s KeepLink from its local CLI and maintain a regi
   title = "OM configuration compiler, TFTP delivery and rollback"
   template = "milestone"
   needs = ["M2"]
-  body = "Native OM compiler, TFTP pull and validated rollback after M2. Use the existing Python reference and per-board schema; start with simulator and power-cut tests."
-  state = "todo"
-  revision = 8
+  body = "controller/M3.md at f2a06d5a. Compile, serve and model recovery first. Simulated deployment gates precede hardware."
+  state = "active"
+  revision = 60
 
 [[node]]
   id = "M4"
@@ -129,3 +129,54 @@ legend = "M1 • Adopt Elder’s KeepLink from its local CLI and maintain a regi
   body = "Save, snapshot, retry, preserve user changes, prove ownership on reboot. Document workflow."
   state = "done"
   revision = 57
+
+[[node]]
+  id = "M3A"
+  title = "Native C11 RC1 compiler and differential tests"
+  parent = "M3"
+  body = "Controller-side CLI, generated schema, MIPS, binary parity with Python and firmware."
+  state = "active"
+  revision = 61
+
+[[node]]
+  id = "M3B"
+  title = "Bounded read-only TFTP module"
+  parent = "M3"
+  body = "One config.bin, isolated tests, no default listener. Shared C definition for receiver."
+  state = "active"
+  revision = 63
+
+[[node]]
+  id = "M3C"
+  title = "Flash layout and rollback model"
+  parent = "M3"
+  body = "Executable NOR simulation including power cuts, failed registration, software upgrade and 512 KiB limits."
+  state = "active"
+  revision = 62
+
+[[node]]
+  id = "M3D"
+  title = "Operator publishing and revision checks"
+  parent = "M3"
+  needs = ["M3A", "M3B"]
+  body = "No automatic provisioning from an imported file. Controller opt-in and packet compatibility."
+  state = "todo"
+  revision = 60
+
+[[node]]
+  id = "M3E"
+  title = "Firmware receive and managed overlay"
+  parent = "M3"
+  needs = ["M3C", "M3D"]
+  body = "Measure code footprint, cooperative transfer, validation and rollback. Keep loader and ownership safe."
+  state = "todo"
+  revision = 60
+
+[[node]]
+  id = "M3T"
+  title = "End-to-end deployment in rtlsim"
+  parent = "M3"
+  needs = ["M3E"]
+  body = "Power loss tests, failed confirmation, restart, rejected targets and upgrade. No hardware changes as part of simulation."
+  state = "todo"
+  revision = 60
