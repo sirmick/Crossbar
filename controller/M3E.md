@@ -163,3 +163,41 @@ C11 portability, publication bytes and test vectors. Avoid adding new
 primitives or a custom ChaCha construction. Any alternative to SHA-256
 for delivery requires explicit protocol review. Plaintext lab delivery
 remains unauthenticated.
+
+## M3ER review evidence at c93d2d0f
+
+In temporary archives, repeat the combined builds above with help on
+and separate BUILDDIRs. Compare the normal link against omitting
+crypto/chacha20.c from SRCS and crypto/chacha_8051.rel from ASM_OBJS.
+The normal build still includes both objects. No production caller was
+found. The stream cipher does not implement the publication digest.
+
+| OM_DBG=0, OM_HELP=1 | With ChaCha20 | Without ChaCha20 | Gain |
+|---|---|---|---:|
+| KeepLink free B1/B2/B3 | 910/887/876 | 1157/1122/1130 | 736 B |
+| SWGT024 free B1/B2/B3 | 886/877/860 | 1113/1135/1111 | 736 B |
+
+All four debug-on builds failed bank placement. All four debug-off builds
+linked with 31839 B of allocated XDATA and 131 B stack capacity. The
+fixed workspace is outside that XDATA count. These are link experiments,
+without receiver callers or concurrent load. No new crypto is needed for
+the study. Sharing a compression core could reduce maintenance. Preserve
+the host API and test the 4204-byte maximum publication checksum input
+as well as the firmware's 4096-byte payload limit.
+
+Before managed trials, test the timeout path with a failed undo.
+om_settle records FAILED but emits rolled_back on every timed undo.
+Keep rollback state until storage selection is verified. Ordinary confirm
+queues a copy over it. Give managed trials exclusive confirmation authority,
+an absolute deadline starting before apply and a distinct recovery fault.
+Measure scheduler and stack headroom with live heartbeats, without the
+simulation mailbox taking over ctrl.
+
+The [progress-sector audit](recovery/replacement/progress.md) only
+supports conditional reuse. Require proof of completed conversion, safe
+bootstrap independent of torn startup, writer exclusion, rollback-safe
+reset ordering, and a policy for serial installation of unaware images.
+The [compact association](recovery/replacement/compact-association.md)
+would require a revised STATUS exchange and retained ledger history.
+Its illustrative 4006 B ceiling precedes any boot freshness mechanism.
+Neither a sector reservation nor a durability policy is selected.
