@@ -84,6 +84,36 @@ class Replacement(unittest.TestCase):
                 finish(flash, j.recover(flash))
                 self.assertTrue(flash == initial(j, target))
 
+    def test_recut_retirement_and_reuse(self):
+        for size in BOARDS:
+            for sectors in (1, 2):
+                j = Journal(size, BASE[size], sectors)
+                flash = initial(j, b'a' * SECTOR)
+                target = b'b' * j.limit
+                clean = initial(j, target)
+                following = b'c' * j.limit
+                retired = []
+                for step in j.replace(flash, target):
+                    if step.erase and step.address != HOME:
+                        retired.append(step.address)
+                        for prefix in range(SECTOR + 1):
+                            cut = flash.copy()
+                            step.apply(cut, prefix)
+                            self.assertTrue(j.startup(cut) == clean[HOME])
+                            # Recut the first remaining erase at 4075 bytes
+                            # (inside the digest when erasing metadata).
+                            if cut != clean:
+                                retry = next(j.recover(cut))
+                                self.assertTrue(retry.erase and retry.address != HOME)
+                                retry.apply(cut, 4075)
+                                self.assertTrue(j.startup(cut) == clean[HOME])
+                            finish(cut, j.recover(cut))
+                            self.assertTrue(cut == clean)
+                            finish(cut, j.replace(cut, following))
+                            self.assertTrue(cut == initial(j, following))
+                    step.apply(flash)
+                self.assertEqual(retired, [j.meta] if sectors == 1 else [j.meta, j.payload])
+
     def test_failed_readback(self):
         j = Journal(LARGE, BASE[LARGE], 2)
         for fail in range(5):  # data, digest, commit, home erase, home program

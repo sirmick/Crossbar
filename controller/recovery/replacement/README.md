@@ -7,7 +7,7 @@ From the repo root with Python 3.8+ and a host C preprocessor, run
 python3 -B -W ignore::ResourceWarning controller/recovery/replacement/test_journal.py -v
 ```
 
-Five host tests pass for compact SWGT024_V2_0_UNMANAGED (512 KiB)
+Six host tests pass for compact SWGT024_V2_0_UNMANAGED (512 KiB)
 and KEEPLINK_KP_9000_9XHPML_V1_2 (2 MiB) profiles. The warning filter
 covers existing schema reads. The model uses tools/layout.py and synthetic
 tools/rtlpg_client.py RC1 records. It neither boots firmware nor talks to a
@@ -107,7 +107,9 @@ serial interruption. Disjoint writes establish byte survival alone.
    erased or incomplete. This relies on stable reads, isolated erase units,
    monotonic programming and negligible digest collisions. The tests cut at
    every byte prefix of each erase/program including cleanup, repeat cuts
-   during replay, and omit selected writes. Full-capacity patterns exercise
+   during replay, and omit selected writes. For each scratch erase prefix,
+   interrupt the next outstanding cleanup erase at byte 4075, recover
+   again, then verify another maximum-size replacement. Full-capacity patterns exercise
    storage bounds independently of schema validity. Sparse NOR omits
    unrelated sectors. Verify page splitting, repeated partial-page programs,
    brownout behavior, endurance and cooperative timing separately.
