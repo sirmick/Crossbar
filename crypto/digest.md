@@ -1,7 +1,7 @@
-# M3EH compact SHA-256 experiment
+# M3EB shared SHA-256 experiment
 
-The hash fits alone. Budget the whole receiver before enabling it. Default
-SWGT024 has only 349 banked bytes left and the largest free bank has 151.
+The hash fits alone. Budget the whole receiver before enabling it. With the
+digest probe, SWGT024 has 1085 banked bytes left across three banks.
 Removing state.dbg buys space at the cost of diagnostics. Direct RAM is
 also tight. The stack starts at 0x7e with debug on, leaving only two more
 directly addressable bytes below 0x80 for additional static allocations.
@@ -17,13 +17,33 @@ returns one. One caller owns the engine and must check begin's return.
 Each step handles eight rounds, including up to 32 input bytes or final
 output. The 16-word circular schedule avoids a full expanded block.
 Padding is generated on demand. At 4096 bytes this takes 65 blocks or
-520 steps. The controller's one-shot implementation uses a larger automatic
-schedule and assumes wider integer promotions. Keep the two implementations
-checked against an independent reference. SDCC's reentrant convention on
+520 steps. Both adapters include [the same core](../shared/sha256_core.h)
+to keep SDCC calls and constants in one bank. SHA256_SLICED selects
+persistent XDATA and on-demand input for firmware. The host uses
+per-call automatic storage, a synchronous loop and full 64-bit padding
+length, including for the 4204-byte maximum M3D checksum input. SDCC's reentrant convention on
 sigma puts its arguments and temporaries on the stack to avoid exhausting
 direct RAM. The engine itself remains single-job.
 
-## Measurements
+## M3EB measurements
+
+Compact with debug and help on, GIT_VERSION=3df7b5a7, SDCC_REV=8954637b.
+Free bytes per bank, comparing against the original DIGEST=1 at 3df7b5a7.
+
+| Board | Default | Original probe | Shared probe | Shared sim |
+|---|---:|---:|---:|---:|
+| KeepLink RTL8373 | 1009/1077/1037 | 152/113/134 | 391/351/393 | 338/351/354 |
+| SWGT024 RTL8372 | 990/1017/1066 | 151/108/90 | 332/384/369 | 341/329/323 |
+
+DIGEST=1 and DIGEST=sim omit both unused ChaCha20 objects, saving 736
+banked bytes. The default still links both. The digest remains in bank 2.
+Both boards used 25334 XDATA bytes with DIGEST=1 and 29465 with the
+mailbox, with 130 bytes of stack capacity in both profiles. Both UART
+simulations matched the earlier timing and stack observations below.
+OpenWrt MIPS 24Kc GCC 14.4 at -Os reported a 160-byte compress frame
+(previously 320) and unchanged 224-byte sha256 frame via -fstack-usage.
+
+## Historical M3EH measurements with ChaCha20 linked
 
 Compact, help on, patched sdcc-1397895099, baseline 3ab3698d and local
 slice with GIT_VERSION fixed to the same value. A dirty suffix added 12

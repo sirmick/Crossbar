@@ -1,4 +1,4 @@
-"""Exercise the firmware engine one cooperative step at a time."""
+"""Check synchronous and sliced SHA-256 against hashlib."""
 import ctypes as c
 import hashlib
 import os
@@ -13,15 +13,33 @@ class Digest(unittest.TestCase):
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as directory:
             lib = Path(directory) / "digest.so"
+            root = Path(__file__).resolve().parents[1]
             subprocess.run([os.environ.get("HOSTCC", "cc"), "-std=c11", "-O2",
                             "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared",
-                            Path(__file__).with_name("digest.c"), "-o", lib], check=True)
+                            root / "crypto/digest.c", root / "controller/sha256.c",
+                            "-o", lib], check=True)
             cls.engine = c.CDLL(str(lib))
+        cls.engine.sha256.argtypes = [c.c_void_p, c.c_size_t, c.c_void_p]
+        cls.engine.sha256.restype = None
         cls.engine.digest_begin.argtypes = [c.c_void_p, c.c_uint16]
         cls.engine.digest_step.argtypes = [c.c_void_p]
         cls.engine.digest_begin.restype = cls.engine.digest_step.restype = c.c_uint8
 
+    def check_host(self, msg):
+        out = c.create_string_buffer(32)
+        self.engine.sha256(msg, len(msg), out)
+        self.assertEqual(out.raw, hashlib.sha256(msg).digest())
+
+    def test_host_lengths(self):
+        # M3D checksum covers 108 bytes of metadata plus up to 4096 bytes.
+        data = bytes(range(256)) * 257
+        for size in (4097, 4204, 8192, 65535, 65536, 65537):
+            with self.subTest(size=size):
+                self.check_host(data[:size])
+        self.check_host(b"a" * 1_000_000)
+
     def check_message(self, msg):
+        self.check_host(msg)
         out = c.create_string_buffer(b"?" * 32, 32)
         self.assertEqual(self.engine.digest_begin(msg, len(msg)), 1)
         steps = ((len(msg) + 72) // 64) * 8

@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 47
+revision = 51
 legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulation, M3D integrated at e08902b8, M3E architecture review"
 
 [[node]]
@@ -223,8 +223,8 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   parent = "M3E"
   needs = ["M3ER"]
   body = "C11 libc-only implementation, synthetic and QEMU gates."
-  state = "active"
-  revision = 47
+  state = "reported"
+  revision = 48
 
 [[node]]
   id = "M3EF"
@@ -299,8 +299,8 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   parent = "M3E"
   needs = ["M3ER"]
   body = "Share existing digest work between host and SDCC. Preserve API, vectors and scheduling. Measure omitting uncalled ChaCha objects in probe builds."
-  state = "active"
-  revision = 46
+  state = "done"
+  revision = 51
 
 [[node]]
   id = "M3ED"
@@ -319,8 +319,8 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   parent = "M3E"
   needs = ["M3ER"]
   body = "Host cut model only. Test compact association, boot freshness and compatible rescue. Owner review before allocation."
-  state = "reported"
-  revision = 44
+  state = "active"
+  revision = 50
 
 [[node]]
   id = "M3EO"
