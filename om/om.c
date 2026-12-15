@@ -35,6 +35,7 @@
 #include "flash_job.h"
 #include "layout.h"
 #include "om_gen.h"
+#include "om_strict.h"
 #include "cmd_editor.h"
 #include "con_ring.h"
 
@@ -54,6 +55,18 @@ void crc16_bank1(__xdata uint8_t *v) __naked;	/* crc16.asm: *v into crc_value */
 #define RUN	((__xdata uint8_t *)&cfg_run)
 #define CAND	((__xdata uint8_t *)&cfg_cand)
 #define ROLL	((__xdata uint8_t *)&cfg_roll)	/* what the hardware has, until settled; else running */
+
+#if OM_STRICT
+__xdata struct cfg om_stage;
+__xdata uint8_t om_input[CONFIG_LEN], om_phase;
+#define STRICT_DEFAULT 1
+#define STRICT_LOAD 2
+#define STRICT_CHECK 3
+#define STRICT_COMPARE 4
+#define STRICT_SIZE 5
+static __xdata uint8_t v_bad;
+static __xdata uint16_t v_pos, v_end, v_crc;
+#endif
 
 /* the command */
 static __xdata uint8_t c_pw;		/* the path's word */
@@ -251,6 +264,11 @@ static __xdata uint8_t *inst(__xdata uint8_t *base)
 {
 	if (obx.flags & OM_STATE)
 		return (__xdata uint8_t *)&om_st;
+#if OM_STRICT
+	/* The isolated job walks a single copy for both load and save. */
+	if (om_phase)
+		base = (__xdata uint8_t *)&om_stage;
+#endif
 	return base + obx.base + (uint16_t)cur_e * obx.size;
 }
 
@@ -400,11 +418,19 @@ static void fail(__code const char *why)	/* "err <path>: why"; why in this bank 
 
 void om_fail(uint8_t msg) __banked
 {
+#if OM_STRICT
+	if (om_phase)
+		return;
+#endif
 	fail(om_msg[msg]);
 }
 
 void om_fail_ports(uint8_t msg) __banked
 {
+#if OM_STRICT
+	if (om_phase)
+		return;
+#endif
 	err_head();
 	print_string(om_msg[msg]);
 	write_char(' ');
@@ -1741,6 +1767,10 @@ uint8_t om_copy(void) __banked		/* the queued copies' next chunk: 1 while more *
 
 static uint8_t om_busy(void)		/* the cfg job is walking, or a copy is queued */
 {
+#if OM_STRICT
+	if (om_phase)
+		return 1;
+#endif
 	if (x_n)
 		return 1;
 	if (om_apply_st == E_CFGAPPLY_RUNNING)	/* ifs: a || returned costs a bit */
@@ -2253,6 +2283,12 @@ static uint8_t check_step(void)
 	a_left = CHECK_N;
 	for (; r_o < OM_N_OBJ; r_o++, c_go = 0) {
 		sel_obj(r_o);
+#if OM_STRICT
+		/* Ownership is trusted local running state. agent.c checks
+		 * the real local candidate, which may have pending edits. */
+		if (om_phase && r_o == O_CFG_CONTROLLER)
+			continue;
+#endif
 		if ((obx.flags & OM_STATE) || obx.check == 0xff)
 			continue;
 		if (!c_go) {
@@ -2330,6 +2366,14 @@ static void put(uint8_t b)		/* a record byte into flash_buf, and the CRC */
 {
 	e_b = b;
 	crc16_bank1(&e_b);
+#if OM_STRICT
+	if (om_phase) {
+		if (om_phase == STRICT_COMPARE && (v_pos >= v_end || om_input[v_pos++] != b))
+			v_bad = 1;
+		e_n++;
+		return;
+	}
+#endif
 	flash_buf[e_n++] = b;
 }
 
@@ -2552,6 +2596,17 @@ static __xdata uint16_t rd_left;	/* record bytes left */
 
 static uint8_t rd(void)
 {
+#if OM_STRICT
+	if (om_phase) {
+		if (v_pos >= v_end) {
+			v_bad = 1;
+			return 0;
+		}
+		if (rd_left)
+			rd_left--;
+		return om_input[v_pos++];
+	}
+#endif
 	if (rb_i == sizeof(rb)) {
 		flash_region.addr = rd_at;
 		flash_region.len = sizeof(rb);
@@ -2861,9 +2916,21 @@ static uint8_t dec_next(void)		/* the next instance or field: D_* */
 		d_nf = rd();
 		return D_INST;
 	}
+#if OM_STRICT
+	if (om_phase && rd_left < 2) {
+		v_bad = 1;
+		return D_END;
+	}
+#endif
 	d_nf--;
 	d_fid = rd();
 	d_len = rd();
+#if OM_STRICT
+	if (om_phase && (d_len > rd_left || d_len > OM_VMAX)) {
+		v_bad = 1;
+		return D_END;
+	}
+#endif
 	memset(om_val, 0, OM_VMAX);
 	for (i = 0; i < d_len; i++) {
 		v8 = rd();
@@ -2894,6 +2961,10 @@ static uint8_t d_obj(void)
 	}
 	return 0;
 found:
+#if OM_STRICT
+	if (om_phase && r_o == O_CFG_CONTROLLER)
+		return 0;
+#endif
 	d_lo = r_o;
 	r_fix = RF_L0;
 	r_v = d_ix;
@@ -2939,6 +3010,12 @@ static uint8_t val_ok(void)
 	} else if (d_len != fsize()) {
 		return 0;
 	}
+#if OM_STRICT
+	/* emit_value indexes the board map before it parses a port. */
+	if (om_phase && (ft == T_SECRET ||
+	    (ft == T_PORT && om_val[0] != 0xff && om_val[0] >= OM_PORTS)))
+		return 0;
+#endif
 	v_err = err_status;
 	om_cap = 1;
 	c_def = 1;			/* a Secret as itself */
@@ -2967,8 +3044,13 @@ static void load_begin(void)
 	l_def = 1;
 	l_rec = 1;
 	pend_off = 1;
-	bs.skipped = 0;
-	bs.skip_id = 0;
+#if OM_STRICT
+	if (!om_phase)
+#endif
+	{
+		bs.skipped = 0;
+		bs.skip_id = 0;
+	}
 	d_nf = 0;
 	d_lo = 0xff;
 	j_copies = K_CAND;
@@ -3007,6 +3089,12 @@ static __xdata uint8_t l_u;
 
 static void skip(void)			/* a record or field skipped: counted, the first named */
 {
+#if OM_STRICT
+	if (om_phase) {
+		v_bad = 1;
+		return;
+	}
+#endif
 	if (!bs.skipped++) {
 		bs.skip_id = d_oid;
 		bs.skip_ix = d_ix;
@@ -3017,6 +3105,10 @@ static uint8_t load_step(void)
 {
 	l_u = 0;
 	while (1) {
+#if OM_STRICT
+		if (om_phase && v_bad)
+			return 0;
+#endif
 		if (l_u >= LOAD_N)
 			return 1;
 		v8 = dec_next();
@@ -3049,6 +3141,85 @@ static uint8_t load_step(void)
 	}
 }
 
+#if OM_STRICT
+/* M3EV prototype. Compare the public save byte for byte (including
+ * canonical order and default elision), then count a second save with
+ * local fields restored. Never borrow flash_buf or a transaction copy. */
+static void v_encode(void)
+{
+	c_def = 0;
+	e_o = e_st = 0;
+	b_len = b_crc = 0;
+}
+
+uint16_t om_strict_step(uint16_t total) __banked
+{
+	switch (om_phase) {
+	case 0:
+		if (om_booting || cli_job || om_busy() || om_apply_st == E_CFGAPPLY_CONFIRM ||
+		    total <= OM_HDR || total > CONFIG_LEN)
+			return OM_REJECT;
+		om_phase = STRICT_DEFAULT;
+		v_bad = 0;
+		v_pos = 0;
+		v_end = total;
+		rd_room = total - OM_HDR;
+		rd_head();
+		if (b_fmt != E_CFGFORMAT_OK || b_len != rd_room)
+			goto reject;
+		v_crc = b_crc;
+		load_begin();
+		return OM_MORE;
+	case STRICT_DEFAULT:
+		if (!def_step())
+			om_phase = STRICT_LOAD;
+		return OM_MORE;
+	case STRICT_LOAD:
+		k_boot = 1;	/* allow all key slots, even if running is full */
+		l_rec = load_step();
+		k_boot = 0;
+		if (v_bad || (!l_rec && rd_left))
+			goto reject;
+		if (!l_rec) {
+			check_start();
+			om_phase = STRICT_CHECK;
+		}
+		return OM_MORE;
+	case STRICT_CHECK:
+		v8 = check_step();
+		if (v8 == 2)
+			goto reject;
+		if (!v8) {
+			v_pos = OM_HDR;
+			v_encode();
+			om_phase = STRICT_COMPARE;
+		}
+		return OM_MORE;
+	default:
+		l_kept = crc_value;
+		enc_chunk();
+		crc_value = l_kept;
+		if (v_bad || b_len > CONFIG_LEN - OM_HDR)
+			goto reject;
+		if (e_o < OM_N_OBJ)
+			return OM_MORE;
+		if (om_phase == STRICT_SIZE) {
+			om_phase = pend_off = c_inst = 0;
+			return b_len + OM_HDR;
+		}
+		if (v_pos != v_end || b_crc != v_crc)
+			goto reject;
+		memcpy(&om_stage.controller, &cfg_run.controller, sizeof(cfg_run.controller));
+		memcpy(om_stage.web.password, cfg_run.web.password, sizeof(cfg_run.web.password));
+		v_encode();
+		om_phase = STRICT_SIZE;
+		return OM_MORE;
+	}
+reject:
+	om_phase = pend_off = c_inst = 0;
+	return OM_REJECT;
+}
+#endif
 static void rd_pick(uint8_t dflt)	/* rd_base, rd_room: the saved or the default sector */
 {
 	rd_base = CONFIG_START;
@@ -3613,6 +3784,9 @@ bel:
 
 void om_init(void) __banked
 {
+#if OM_STRICT
+	om_phase = 0;
+#endif
 	d_base = RUN;
 	def_start();
 	while (def_step());

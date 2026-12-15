@@ -10,6 +10,7 @@
 #include "rtl837x_common.h"
 #include "rtl837x_port.h"
 #include "om_gen.h"
+#include "om_strict.h"
 
 static __xdata struct cfg_vlan r;
 static __xdata uint16_t k;
@@ -19,7 +20,7 @@ static __xdata uint8_t s;
 static __xdata uint8_t c;
 static uint8_t has_k(void)
 {
-	__xdata struct cfg_vlan *p = c ? cfg_cand.vlan : cfg_run.vlan;
+	__xdata struct cfg_vlan *p = c ? OM_CHECK_CFG.vlan : cfg_run.vlan;
 
 	for (s = MAX_VLANS; s; s--, p++)
 		if (p->key == k)
@@ -47,7 +48,7 @@ uint8_t om_apply_vlan(uint8_t idx) __banked
 
 uint8_t om_check_vlan(uint8_t idx) __banked
 {
-	memcpy(&r, &cfg_cand.vlan[idx], sizeof(r));
+	memcpy(&r, &OM_CHECK_CFG.vlan[idx], sizeof(r));
 	if (!r.key)
 		return OM_OK;
 	if (r.tagged & ~r.members) {

@@ -10,6 +10,7 @@
 #include "rtl837x_common.h"
 #include "rtl837x_stp.h"
 #include "om_gen.h"
+#include "om_strict.h"
 
 extern __xdata bool stp_enabled;
 
@@ -54,7 +55,7 @@ uint8_t om_apply_stp(uint8_t idx) __banked
 uint8_t om_check_stp(uint8_t idx) __banked
 {
 	(void)idx;
-	memcpy(&g, &cfg_cand.stp, sizeof(g));
+	memcpy(&g, &OM_CHECK_CFG.stp, sizeof(g));
 	if ((uint16_t)2 * (g.fwd_delay_s - 1) >= g.maxage_s && g.maxage_s >= (uint16_t)2 * (g.hello_s + 1))
 		return OM_OK;
 	om_fail(OM_E_STP_TIMES);
@@ -146,13 +147,13 @@ uint8_t om_apply_stp_lag(uint8_t idx) __banked
 
 uint8_t om_check_stp_port(uint8_t idx) __banked
 {
-	memcpy(&r, &cfg_cand.stp_port[idx], sizeof(r));
+	memcpy(&r, &OM_CHECK_CFG.stp_port[idx], sizeof(r));
 	return ent_check();
 }
 
 uint8_t om_check_stp_lag(uint8_t idx) __banked
 {
-	memcpy(&r, &cfg_cand.stp_lag[idx], sizeof(r));
+	memcpy(&r, &OM_CHECK_CFG.stp_lag[idx], sizeof(r));
 	return ent_check();
 }
 
