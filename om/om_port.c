@@ -23,6 +23,7 @@
 #include "machine.h"
 #include "uip/uip.h"
 #include "om_gen.h"
+#include "om_strict.h"
 
 extern __code const struct machine machine;
 extern __xdata struct uip_eth_addr uip_ethaddr;
@@ -151,10 +152,10 @@ uint8_t om_apply_port(uint8_t idx) __banked
 uint8_t om_check_port(uint8_t idx) __banked
 {
 	l = idx;
-	memcpy(&r, &cfg_cand.port[l], sizeof(r));
+	memcpy(&r, &OM_CHECK_CFG.port[l], sizeof(r));
 	if (!om_vlan_known(r.pvid)) {
 		if (om_booting) {	/* boot: VLAN 1, and VLAN 1 back if it is gone */
-			cfg_cand.port[l].pvid = 1;
+			OM_CHECK_CFG.port[l].pvid = 1;
 			om_boot_note(OM_E_PVID_ONE);
 			if (om_vlan_known(1))
 				return OM_OK;
@@ -238,7 +239,7 @@ uint8_t om_apply_port_storm(uint8_t idx) __banked
 
 uint8_t om_check_port_storm(uint8_t idx) __banked
 {
-	memcpy(&sr, &cfg_cand.port_storm[0][0] + idx, sizeof(sr));
+	memcpy(&sr, &OM_CHECK_CFG.port_storm[0][0] + idx, sizeof(sr));
 	if (sr.unit == E_SUNIT_PPS && ((__xdata uint8_t *)&sr.rate)[2] > 0x0f) {
 		om_fail(OM_E_STORM_PPS);
 		return OM_ERR;
@@ -467,13 +468,13 @@ uint8_t om_apply_mirror(uint8_t idx) __banked
 uint8_t om_check_mirror(uint8_t idx) __banked
 {
 	(void)idx;
-	if (cfg_cand.mirror.port == 0xff) {
-		if (!cfg_cand.mirror.enabled)
+	if (OM_CHECK_CFG.mirror.port == 0xff) {
+		if (!OM_CHECK_CFG.mirror.enabled)
 			return OM_OK;
 		om_fail(OM_E_MIRROR_PORT);
 		return OM_ERR;
 	}
-	if ((cfg_cand.mirror.rx | cfg_cand.mirror.tx) & ((uint16_t)1 << cfg_cand.mirror.port)) {
+	if ((OM_CHECK_CFG.mirror.rx | OM_CHECK_CFG.mirror.tx) & ((uint16_t)1 << OM_CHECK_CFG.mirror.port)) {
 		om_fail(OM_E_MIRROR_SOURCE);
 		return OM_ERR;
 	}

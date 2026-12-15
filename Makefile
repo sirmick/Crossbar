@@ -164,8 +164,9 @@ CC_FLAGS += -DOM_DBG=$(OM_DBG)
 ifneq ($(filter 1 sim,$(DIGEST)),)
 DIGEST_SUFFIX := -digest-$(DIGEST)
 endif
+PROBE_SUFFIX = $(DIGEST_SUFFIX)$(if $(filter 1,$(OM_STRICT)),-strict)
 ifndef BUILDDIR
-	BUILDDIR = output/$(MACHINE)$(if $(filter compact,$(LAYOUT)),-compact)$(if $(SCHEDTEST),-schedtest$(if $(ST_NEG),-$(ST_NEG))$(if $(ST_CRASH),-crash$(ST_CRASH)),$(if $(filter 0,$(OM_HELP)),-nohelp)$(if $(filter 0,$(OM_DBG)),-nodbg))$(DIGEST_SUFFIX)
+	BUILDDIR = output/$(MACHINE)$(if $(filter compact,$(LAYOUT)),-compact)$(if $(SCHEDTEST),-schedtest$(if $(ST_NEG),-$(ST_NEG))$(if $(ST_CRASH),-crash$(ST_CRASH)),$(if $(filter 0,$(OM_HELP)),-nohelp)$(if $(filter 0,$(OM_DBG)),-nodbg))$(PROBE_SUFFIX)
 endif
 
 CONFIG_STAMP := $(BUILDDIR)/.config
@@ -178,7 +179,7 @@ else
 endif
 
 VERSION_EXTENSION = v$(VERSION)-$(GIT_VERSION)
-FILENAME_EXTENSION = $(if $(SCHEDTEST),schedtest$(if $(ST_NEG),-$(ST_NEG))$(if $(ST_CRASH),-crash$(ST_CRASH))-)$(VERSION_EXTENSION)-$(MACHINE)$(if $(filter compact,$(LAYOUT)),-compact)$(DIGEST_SUFFIX)
+FILENAME_EXTENSION = $(if $(SCHEDTEST),schedtest$(if $(ST_NEG),-$(ST_NEG))$(if $(ST_CRASH),-crash$(ST_CRASH))-)$(VERSION_EXTENSION)-$(MACHINE)$(if $(filter compact,$(LAYOUT)),-compact)$(PROBE_SUFFIX)
 
 # Path and file name of the final image. BUILDDIR still holds the intermediate
 # objects and tools. OUTPUT_DIR is the destination directory. OUTPUT_PREFIX is
@@ -547,7 +548,7 @@ $(OUTPUT): $(BUILDDIR)/rtlplayground.img $(DEFAULT_CFG) $(if $(HELP_BLOB),$(OM_G
 	$(if $(CONFIG_IN_IMAGE),tools/$(BUILDDIR)/fileadder -a $(CONFIG_LOCATION) -s $(IMAGESIZE) -d "$(DEFAULT_CFG)" "$@")
 	tools/$(BUILDDIR)/crc_calculator -u "$@"
 	python3 tools/check_layout.py --image "$@" $(LAYOUT_ARGS)
-	if [ -z "$(SCHEDTEST)$(DIGEST_SUFFIX)" ] && [ "$(OUTPUT)" = "$(BUILDDIR)/rtlplayground-$(FILENAME_EXTENSION).bin" ]; then \
+	if [ -z "$(SCHEDTEST)$(PROBE_SUFFIX)" ] && [ "$(OUTPUT)" = "$(BUILDDIR)/rtlplayground-$(FILENAME_EXTENSION).bin" ]; then \
 		ln -sf $(MACHINE)/rtlplayground-$(FILENAME_EXTENSION).bin "$(BUILDDIR)/../rtlplayground.bin"; \
 	fi
 

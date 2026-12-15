@@ -19,6 +19,7 @@
 #include "uip/uip.h"
 #include "update_apply.h"
 #include "om_gen.h"
+#include "om_strict.h"
 #include "rtl837x_leds.h"
 #include "boot.h"
 #include "rtl837x_port.h"
@@ -56,12 +57,12 @@ static __xdata uint8_t * __xdata dp;
 uint8_t om_check_sys(uint8_t idx) __banked
 {
 	(void)idx;
-	for (l = 0; l < sizeof(cfg_cand.sys.hostname); l++)
-		if (cfg_cand.sys.hostname[l] == ' ') {
+	for (l = 0; l < sizeof(OM_CHECK_CFG.sys.hostname); l++)
+		if (OM_CHECK_CFG.sys.hostname[l] == ' ') {
 			om_fail(OM_E_HOSTNAME_SPACE);
 			return OM_ERR;
 		}
-	m = cfg_cand.sys.mac;			/* all 0: auto */
+	m = OM_CHECK_CFG.sys.mac;			/* all 0: auto */
 	if ((m[0] | m[1] | m[2] | m[3] | m[4] | m[5]) && ((m[0] & 1) || !(m[0] | m[1] | m[2]))) {
 		om_fail(OM_E_MAC_BAD);
 		return OM_ERR;

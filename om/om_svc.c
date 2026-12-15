@@ -17,6 +17,7 @@
 #include "rtl837x_port.h"
 #include "uip/uip.h"
 #include "om_gen.h"
+#include "om_strict.h"
 
 extern __xdata char passwd[21];
 extern __xdata uint16_t session_timeout;
@@ -51,9 +52,9 @@ uint8_t om_apply_mgmt(uint8_t idx) __banked
 uint8_t om_check_mgmt(uint8_t idx) __banked
 {
 	(void)idx;
-	if (!om_vlan_known(cfg_cand.mgmt.vlan)) {
+	if (!om_vlan_known(OM_CHECK_CFG.mgmt.vlan)) {
 		if (om_booting) {	/* boot: answer on any VLAN rather than lose the address */
-			cfg_cand.mgmt.vlan = 0;
+			OM_CHECK_CFG.mgmt.vlan = 0;
 			om_boot_note(OM_E_MGMT_VLAN_ANY);
 			return OM_OK;
 		}

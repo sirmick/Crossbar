@@ -29,3 +29,8 @@ $(BUILDDIR)/om_gen.rel: $(OM_GEN)/om_gen.c $(BUILDDIR)/.ccflags | create_build_d
 	$(CC) -MMD $(CC_FLAGS) $(BANK_FLAGS) -o $@ -c $<
 $(OBJS): | $(OM_GEN)/om_gen.h
 -include $(patsubst %.c,$(BUILDDIR)/%.d,$(OM_SRCS))
+
+# Isolated M3EV size experiment. No receiver or runtime entry point.
+ifeq ($(OM_STRICT),1)
+CC_FLAGS += -DOM_STRICT=1
+endif

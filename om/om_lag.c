@@ -12,6 +12,7 @@
 #include "rtl837x_port.h"
 #include "rtl837x_lacp.h"
 #include "om_gen.h"
+#include "om_strict.h"
 
 typedef char laghash_is_hw[1 << E_LAGHASH_SPA == LAG_HASH_SOURCE_PORT_NUMBER && 1 << E_LAGHASH_DPORT == LAG_HASH_L4_DPORT ? 1 : -1];
 
@@ -50,14 +51,14 @@ uint8_t om_apply_lag(uint8_t idx) __banked
 uint8_t om_check_lag(uint8_t idx) __banked
 {
 	l = idx;
-	memcpy(&r, &cfg_cand.lag[l], sizeof(r));
+	memcpy(&r, &OM_CHECK_CFG.lag[l], sizeof(r));
 	if (!r.hash) {
 		om_fail(OM_E_LAG_HASH);
 		return OM_ERR;
 	}
 	m = USED(r);
 	for (j = 0; j < 4; j++) {
-		memcpy(&o, &cfg_cand.lag[j], sizeof(o));
+		memcpy(&o, &OM_CHECK_CFG.lag[j], sizeof(o));
 		if (j != l && (USED(o) & m)) {
 			om_fail(OM_E_LAG_PORT);
 			return OM_ERR;
@@ -69,9 +70,9 @@ uint8_t om_check_lag(uint8_t idx) __banked
 		if (!(m & 1))
 			continue;
 		if (pv == 0xffff) {
-			pv = cfg_cand.port[j].pvid;
+			pv = OM_CHECK_CFG.port[j].pvid;
 			f = (uint16_t)1 << j;
-		} else if (pv != cfg_cand.port[j].pvid) {
+		} else if (pv != OM_CHECK_CFG.port[j].pvid) {
 			d |= f | (uint16_t)1 << j;
 		}
 	}
