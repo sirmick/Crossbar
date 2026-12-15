@@ -282,13 +282,14 @@ def lease(sock, address, port):
     return advertised
 
 
-def test_dhcp(d, args):
+def test_peer(d, args):
+    static = args.case == "static-peer"
     # The independent peer lives off the switch subnet, on the gateway's loopback.
     host, alt, port = "198.51.100.2", "198.51.100.3", 49321
     for addr in (host, alt):
         ip("addr", "add", addr + "/32", "dev", "lo")
     key = secrets.token_hex(16).encode()
-    peer = bytes.fromhex("02aabbccddee")
+    peer = ZERO if static else bytes.fromhex("02aabbccddee")
     target = (CLIENT, SPORT)
     with udp("", 67) as dhcp, udp(host, port) as server, udp(alt, port) as redirect, \
             udp(host, PORT) as wrong_port:
@@ -309,44 +310,63 @@ def test_dhcp(d, args):
 
         for index in range(2):
             with boot(d, args, index) as cmd:
-                if not index:
-                    cmd("set mgmt.mode dhcp")
-                    cmd("apply")
-                advertised = lease(dhcp, alt if index else host, port)
-                time.sleep(.5)
-                check(b"leasing" in cmd("get state.mgmt.dhcp.state"), "DHCP lease")
-                check(advertised, "DHCP vendor class / option request")
-                if not index:
-                    seq = receive(DISCOVER)
-                    offer = packet(OFFER, seq, key, peer)
-                    wrong_port.sendto(offer, target)
-                    redirect.sendto(offer, target)
-                    for bad in (offer[:-1], offer+b"x", packet(OFFER, seq ^ 1, key, peer),
-                                packet(OFFER, seq, b"G"*32, peer), packet(OFFER, seq, key)):
-                        server.sendto(bad, target)
-                    state(cmd, "searching")
-                    server.sendto(offer, target)
-                    state(cmd, "pending")
-                    server.sendto(packet(OFFER, seq, b"f"*32, MAC), target)
-                    cmd("do controller.accept")
-                    cmd("apply")
-                    cmd("save")
+                if static:
+                    if not index:
+                        cmd("set controller.address " + host)
+                        cmd("set controller.port " + str(port))
+                        cmd("set controller.passkey " + key.decode())
+                        cmd("apply")
+                        cmd("save")
+                else:
+                    if not index:
+                        cmd("set mgmt.mode dhcp")
+                        cmd("apply")
+                    advertised = lease(dhcp, alt if index else host, port)
+                    time.sleep(.5)
+                    check(b"leasing" in cmd("get state.mgmt.dhcp.state"), "DHCP lease")
+                    check(advertised, "DHCP vendor class / option request")
+                    if not index:
+                        seq = receive(DISCOVER)
+                        offer = packet(OFFER, seq, key, peer)
+                        wrong_port.sendto(offer, target)
+                        redirect.sendto(offer, target)
+                        for bad in (offer[:-1], offer+b"x", packet(OFFER, seq ^ 1, key, peer),
+                                    packet(OFFER, seq, b"G"*32, peer), packet(OFFER, seq, key)):
+                            server.sendto(bad, target)
+                        state(cmd, "searching")
+                        server.sendto(offer, target)
+                        state(cmd, "pending")
+                        server.sendto(packet(OFFER, seq, b"f"*32, MAC), target)
+                        cmd("do controller.accept")
+                        cmd("apply")
+                        cmd("save")
                 seq = receive(REGISTER)
-                ack = packet(ACK, seq, peer=peer)
                 if not index:
-                    redirect.sendto(ack, target)
-                    wrong_port.sendto(ack, target)
-                    for bad in (packet(ACK, seq), packet(ACK, seq ^ 1, peer=peer), packet(ACK, seq, peer=MAC),
-                                packet(ACK, seq, key, peer), b"X"+ack[1:]):
-                        server.sendto(bad, target)
+                    # Give each forged reply a fresh outstanding registration.
+                    # A retry to the original endpoint proves the ACK was ignored.
+                    bad_replies = (
+                        (redirect, lambda n: packet(ACK, n, peer=peer)),
+                        (wrong_port, lambda n: packet(ACK, n, peer=peer)),
+                        (server, lambda n: packet(ACK, n, peer=MAC if static else ZERO)),
+                        (server, lambda n: packet(ACK, n ^ 1, peer=peer)),
+                        (server, lambda n: packet(ACK, n, key, peer)),
+                        (server, lambda n: b"X" + packet(ACK, n, peer=peer)[1:]),
+                    )
+                    if not static:
+                        bad_replies += ((server, lambda n: packet(ACK, n, peer=MAC)),)
+                    for source, make_reply in bad_replies:
+                        source.sendto(make_reply(seq), target)
+                        retry = receive(REGISTER)
+                        check(retry != seq, "retry reused sequence")
+                        seq = retry
                     state(cmd, "connecting")
-                    retry = receive(REGISTER)
-                    check(retry != seq, "retry reused sequence")
-                    ack = packet(ACK, retry, peer=peer)
-                server.sendto(ack, target)
+                server.sendto(packet(ACK, seq, peer=peer), target)
                 state(cmd, "online")
                 if index:
-                    receive(HEARTBEAT)
+                    heartbeat = receive(HEARTBEAT)
+                    if static:
+                        server.sendto(packet(ACK, heartbeat), target)
+                        continue
                     # Withhold all replies through the liveness timeout.
                     for _ in range(20):
                         kind, seq = receive(HEARTBEAT, allow_offline=True)
@@ -360,7 +380,7 @@ def test_dhcp(d, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case", choices=["daemon", "m1", "static", "dhcp"])
+    parser.add_argument("case", choices=["daemon", "m1", "static", "static-peer", "dhcp"])
     parser.add_argument("image", nargs="?", type=Path)
     parser.add_argument("--ovs", type=Path, default=Path("/home/mick/src/ovs-rtlpg"))
     parser.add_argument("--tests", type=Path, default=Path("/home/mick/src/rtlpg-tests"))
@@ -376,8 +396,8 @@ def main():
             ip("tuntap", "add", "dev", "tap0", "mode", "tap")
             ip("link", "set", "tap0", "address", "02:00:00:00:00:25", "up")
             ip("addr", "add", GW + "/24", "dev", "tap0")
-            if args.case == "dhcp":
-                test_dhcp(d, args)
+            if args.case in ("dhcp", "static-peer"):
+                test_peer(d, args)
             else:
                 integrated(d, enter, args)
     print("PASS", args.case)

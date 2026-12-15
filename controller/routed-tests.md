@@ -20,6 +20,7 @@ sudo unshare --net python3 -B controller/daemon_test.py
 sudo unshare --net python3 -B controller/routed_test.py m1 "$image"
 sudo unshare --net python3 -B controller/routed_test.py daemon
 sudo unshare --net python3 -B controller/routed_test.py dhcp "$image"
+sudo unshare --net python3 -B controller/routed_test.py static-peer "$image"
 sudo unshare --net python3 -B controller/routed_test.py static "$image"
 ```
 
@@ -36,6 +37,7 @@ test network and flash as sensitive even with disposable tokens.
 | m1 | TAP-local rtlpgd and rtlsim. Accept, apply, save, masking and online status before and after restarting both. |
 | daemon | A Python UDP client on 192.0.2.1 talks directly across veth to rtlpgd on 192.0.2.2. Checks listener selection against a second address, client port, malformed requests, allowlisted MAC, key, ID, sequence echo, duplicate discovery and registration, pending restart, ownership, heartbeat and static registration with zero ID. |
 | dhcp | Real rtlsim with a Python DHCP server and independent UDP peer. Checks option 60 and request for 43 in DISCOVER and REQUEST. The hint includes padding, an unknown TLV, address, nondefault port, version and end. Tests invalid replies, competing offers, local acceptance, lost ACK, retry, save, changed hint on reboot, heartbeat loss, offline and recovery. Allow several minutes for boot and firmware timers. |
+| static-peer | Real rtlsim with a Python UDP controller on an explicit nondefault port. Require zero-ID registration, rejection of invalid ACKs, saved endpoint and zero-ID registration and heartbeat after reboot. |
 | static | Real rtlsim on 192.168.10.247/24 via tap0 and 192.168.10.1 to rtlpgd across veth at 192.0.2.2. Preload the static registry, set address and passkey via CLI, apply and save, then restart both. Ethernet frames cannot cross the router. |
 
 The daemon fixture waits at least 1.05 seconds after receiving a reply
@@ -50,6 +52,11 @@ The daemon case also tries the daemon's actual nonzero ID against this static
 record and expects silence. Discovered UDP registrations require the offered
 ID. The test rejects zero during pending registration and after restart,
 tries the same secret over Ethernet, then confirms the original UDP pin.
+
+Both independent simulator cases send one invalid ACK per registration
+and require another REGISTER with a fresh sequence at the original endpoint.
+They vary source address, port, ID, sequence, key and switch MAC. Static
+rejects nonzero IDs. DHCP rejects zero and mismatched nonzero IDs.
 
 The DHCP peer uses 198.51.100.2 on the router's loopback so the switch must
 resolve its gateway. A new hint points at 198.51.100.3 after reboot. The
@@ -68,7 +75,8 @@ the merged M2 build before claiming UDP coverage.
 In an isolated daemon-only rerun, a2fd0258 passed paced discovery and
 static restart but accepted a UDP owner's credential on Ethernet. That
 revision predates the mode file. Revision 08a861c0 passed the full daemon
-case and the existing Ethernet daemon test. These runs did not use M2 firmware.
+case and the existing Ethernet daemon test. The static-peer harness passed with a synthetic UDP switch. M1 rtlsim stopped
+at the unsupported `set controller.address`. These runs did not use M2 firmware.
 
 These are functional checks. They do not measure exact scheduler timing,
 prove interface binding against a second ingress link, exhaust malformed
