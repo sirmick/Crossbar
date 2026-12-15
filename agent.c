@@ -14,6 +14,7 @@ static __xdata struct uip_udp_conn * __xdata conn;
 static __xdata uint8_t queued;
 
 extern __xdata struct uip_eth_addr uip_ethaddr;
+extern __xdata struct dhcp_state dhcp_state;
 static __xdata struct cfg_controller offer;
 static __xdata uint8_t ttl, due, alive, waiting;
 static __xdata uint16_t sequence, acks;
@@ -221,6 +222,12 @@ void controller_udp(void) __banked
 	__xdata struct rc_datagram *d = uip_appdata;
 	__xdata struct uip_udpip_hdr *h = (__xdata struct uip_udpip_hdr *)&uip_buf[UIP_LLH_LEN];
 	if (changing() || !conn || conn != uip_udp_conn)
+		return;
+	/* A fallback address remains usable for local recovery. Check at
+	 * poll time too, since DHCP can restart after a send was queued.
+	 * Fail closed if DHCP was selected but could not allocate a socket. */
+	if (dhcp_state.state != DHCP_OFF ? dhcp_state.conn->zero_src :
+	    cfg_run.mgmt.mode == E_MGMTMODE_DHCP)
 		return;
 	if (uip_newdata()) {
 		/* uIP demultiplexes on both ports and source IP. Also reject

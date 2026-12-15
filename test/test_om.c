@@ -3136,6 +3136,64 @@ static void poll_agent(unsigned seconds)
 	uip_udp_periodic(0);
 }
 
+static void check_bootstrap(const uint8_t fallback[4])
+{
+	CHECK(uip_len >= UIP_IPUDPH_LEN + 300 && UDPH->srcport == HTONS(68) &&
+	      !memcmp(UDPH->srcipaddr, (uint8_t[4]){0}, 4) &&
+	      !memcmp(uip_hostaddr, fallback, 4) && !UDPH->ipchksum,
+	      "DHCP uses zero source, preserves fallback and leaves IP checksum for NIC");
+	check_options();
+}
+
+static void saved_dhcp_boot(void)
+{
+	const uint8_t fallback[4] = {192,168,2,2};
+	const uint8_t lease[4] = {192,168,2,87};
+	uint8_t opt[] = {53,1,2,1,4,255,255,255,0,255};
+	expect("set mgmt.mode dhcp", "ok\n");
+	expect("apply", "ok\n");
+	expect("save", "ok\n");
+	controller_init();
+	uip_init();
+	boot();
+	memcpy(uip_hostaddr, fallback, 4);
+	/* This harness stubs om_apply_mgmt. Exercise the no-socket case
+	 * before starting the actual DHCP client with a queued REGISTER. */
+	poll_agent(3);
+	CHECK(!uip_len, "saved DHCP mode waits even if socket allocation failed");
+	dhcp_start();
+	uip_udp_periodic(0);
+	CHECK(!uip_len, "no queued registration during DHCP start");
+	uip_udp_periodic(1);
+	check_bootstrap(fallback);
+	poll_agent(5);
+	CHECK(!uip_len, "no registration while discovering");
+	DATA[0] = 2;
+	memcpy(DATA+16, lease, 4);
+	memcpy(DATA+240, opt, sizeof opt);
+	input_udp(67,68,240+sizeof opt);
+	uip_input();
+	check_bootstrap(fallback);
+	poll_agent(5);
+	CHECK(!uip_len, "no registration before ACK");
+	DATA[0] = 2;
+	opt[2] = 5;
+	memcpy(DATA+240, opt, sizeof opt);
+	input_udp(67,68,240+sizeof opt);
+	uip_input();
+	poll_agent(0);
+	CHECK(uip_len == UIP_IPUDPH_LEN + 52 && DGRAM->p.kind == RC_REGISTER &&
+	      !memcmp(UDPH->srcipaddr, lease, 4), "saved registration resumes from leased IP");
+	dhcp_state.dhcp_timer = 0;
+	uip_udp_periodic(1);
+	CHECK(uip_len >= UIP_IPUDPH_LEN + 300 && DATA[242] == 3 &&
+	      !memcmp(UDPH->srcipaddr, lease, 4), "T1 request keeps leased source");
+	poll_agent(5);
+	CHECK(uip_len == UIP_IPUDPH_LEN + 52 && DGRAM->p.kind == RC_REGISTER &&
+	      !memcmp(UDPH->srcipaddr, lease, 4), "registration remains active during renewal");
+	dhcp_stop();
+}
+
 static void udp_cases(void)
 {
 	const uint8_t id[6] = {2,3,4,5,6,7};
@@ -3147,11 +3205,21 @@ static void udp_cases(void)
 	uip_init();
 	memcpy(uip_ethaddr.addr, "\x02SMAC1", 6);
 	dhcp_state.state = DHCP_OFF;
+	const uint8_t fallback[4] = {192,168,10,247};
+	memcpy(uip_hostaddr, fallback, 4);
 	dhcp_start();
+	memset(ctl_buf, 0, sizeof ctl_buf);
+	for (int i=0; i<3; i++) controller_tick();
+	CHECK(((struct rc_packet *)(ctl_buf + RTL_FRAME_DESC_SIZE + 14))->kind == RC_DISCOVER,
+	      "L2 discovery still works without a lease or hint");
+	controller_hint(opt+6, 10);
+	for (int i=0; i<3; i++) controller_tick();
+	uip_udp_periodic(1);
+	CHECK(!uip_len, "no UDP discovery via fallback before DHCP ACK");
 	uip_udp_periodic(0);
-	check_options();
+	check_bootstrap(fallback);
 	DATA[0] = 2;
-	memcpy(DATA+16, uip_hostaddr, 4);
+	memcpy(DATA+16, (uint8_t[]){192,168,2,3}, 4);
 	memcpy(DATA+240, opt, sizeof opt);
 	input_udp(67,68,240+sizeof opt-2);
 	uip_input();
@@ -3159,7 +3227,7 @@ static void udp_cases(void)
 	input_udp(67,68,240+sizeof opt);
 	uip_input();
 	CHECK(dhcp_state.state == DHCP_REQUEST_SENT, "DHCP offer");
-	check_options();
+	check_bootstrap(fallback);
 	DATA[0] = 2;
 	opt[2] = 5;
 	memcpy(DATA+240, opt, sizeof opt);
@@ -3286,6 +3354,8 @@ static void udp_cases(void)
 	expect("apply", "ok\n");
 	poll_agent(3);
 	CHECK(!uip_len, "no credentials to directed broadcast");
+	expect("set controller.address 10.0.0.8", "ok\n");
+	saved_dhcp_boot();
 }
 
 int main(int argc, char **argv)

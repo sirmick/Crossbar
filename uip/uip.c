@@ -514,6 +514,7 @@ uip_udp_new(__xdata uip_ipaddr_t * __xdata ripaddr, __xdata u16_t rport) __banke
     uip_ipaddr_copy(&conn->ripaddr, ripaddr);
   }
   conn->ttl = UIP_TTL;
+  conn->zero_src = 0;
   
   return conn;
 }
@@ -1264,7 +1265,13 @@ uip_process(u8_t flag) __banked
   BUF->srcport  = uip_udp_conn->lport;
   BUF->destport = uip_udp_conn->rport;
 
-  uip_ipaddr_copy(BUF->srcipaddr, uip_hostaddr);
+  /* Select the source before checksum processing without disturbing
+     the management address used by the other sockets. */
+  if(uip_udp_conn->zero_src) {
+    memset(BUF->srcipaddr, 0, sizeof(BUF->srcipaddr));
+  } else {
+    uip_ipaddr_copy(BUF->srcipaddr, uip_hostaddr);
+  }
   uip_ipaddr_copy(BUF->destipaddr, uip_udp_conn->ripaddr);
    
   uip_appdata = &uip_buf[UIP_LLH_LEN + UIP_IPTCPH_LEN];

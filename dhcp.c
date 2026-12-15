@@ -331,6 +331,9 @@ void parse_dhcp(void)
 			dhcp_state.renewal = dhcp_state.lease / 2;
 		if (!dhcp_state.renewal)
 			dhcp_state.renewal = 60;
+		/* REQUEST_SENT also covers T1 retries. Keep using the leased
+		 * source for them until a new acquisition starts. */
+		dhcp_state.conn->zero_src = 0;
 		dhcp_state.state = DHCP_LEASING;
 		timer_set(&dhcp_second, SYS_TICK_HZ);
 		dhcp_state.dhcp_timer = dhcp_state.renewal > 0xffff ? 0xffff : dhcp_state.renewal;
@@ -350,6 +353,7 @@ void dhcp_start(void) __banked
 	dhcp_state.conn = uip_udp_new(&server, HTONS(DHCPC_SERVER_PORT));
 	dhcp_state.current_ip[0] = dhcp_state.current_ip[1] = dhcp_state.current_ip[2] = dhcp_state.current_ip[3] = 0;
 	if(dhcp_state.conn) {
+		dhcp_state.conn->zero_src = 1;
 		uip_udp_bind(dhcp_state.conn, HTONS(DHCPC_CLIENT_PORT));
 	} else {
 		dbg_string("dhcp_start failed to set up socket\n");
