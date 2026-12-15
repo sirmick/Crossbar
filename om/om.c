@@ -2166,6 +2166,8 @@ static void om_set(uint8_t del)
 	}
 	if (!del) {
 		p = cmd_words_len > 2 ? cmd_buffer + cmd_words_b[2] : &zero;
+		if (ft == T_SECRET)
+			cmd_words_len = 0;	/* cmd_parser must not recall this command */
 		if (!parse_value())
 			return;
 	}
@@ -3572,7 +3574,8 @@ end:
 	}
 	if (t_list) {
 		print_cmd_prompt();
-		print_string_x((__xdata char *)con_line);
+		for (k = 0; k < cmd_line_len; k++)
+			write_char_no_syslog(con_line[k]);
 		return 1;
 	}
 	/*

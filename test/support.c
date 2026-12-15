@@ -61,6 +61,7 @@ __attribute__((weak)) void om_prompt(void) {}
 __attribute__((weak)) uint8_t om_tab(uint8_t list) { (void)list; return 1; }
 
 /* --- mocked print helpers (signatures match rtl837x_common.h post-shim) ---- */
+void write_char_no_syslog(char c)  { out_putc(c); }
 void write_char(char c)            { out_putc(c); }
 void print_string(const char *p)   { while (*p) out_putc(*p++); }
 void print_string_x(char *p)       { while (*p) out_putc(*p++); }
