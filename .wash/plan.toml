@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 7
+revision = 11
 legend = "M1 • Adopt Elder’s KeepLink from its local CLI and maintain a registered heartbeat. C11 controller + cooperative OM firmware."
 
 [[node]]
@@ -42,16 +42,18 @@ legend = "M1 • Adopt Elder’s KeepLink from its local CLI and maintain a regi
   title = "DHCP and static provisioning, lifecycle and config import"
   template = "milestone"
   needs = ["M1"]
-  state = "todo"
-  revision = 2
+  body = "Controller/M2.md contract (controller/M2.md), 89354674. Review and simulate before touching Elder."
+  state = "active"
+  revision = 8
 
 [[node]]
   id = "M3"
   title = "OM configuration compiler, TFTP delivery and rollback"
   template = "milestone"
   needs = ["M2"]
+  body = "Native OM compiler, TFTP pull and validated rollback after M2. Use the existing Python reference and per-board schema; start with simulator and power-cut tests."
   state = "todo"
-  revision = 2
+  revision = 8
 
 [[node]]
   id = "M4"
@@ -60,3 +62,45 @@ legend = "M1 • Adopt Elder’s KeepLink from its local CLI and maintain a regi
   needs = ["M3"]
   state = "todo"
   revision = 2
+
+[[node]]
+  id = "M2C"
+  title = "First-adoption config snapshot and ownership isolation"
+  parent = "M2"
+  needs = ["M2I"]
+  body = "Non-secret capture without overwriting local edits, separate ownership persistence and recovery. Gate M3 writes."
+  state = "todo"
+  revision = 8
+
+[[node]]
+  id = "M2D"
+  title = "Linux UDP, registry and provisioning"
+  parent = "M2"
+  body = "C11, musl, stable controller ID, static credential enrollment, UDP and Ethernet. Tests and interface documentation."
+  state = "active"
+  revision = 9
+
+[[node]]
+  id = "M2F"
+  title = "Switch UDP, DHCP and OM"
+  parent = "M2"
+  body = "Keep existing Ethernet; shared DHCP codec, endpoint binding, controller CLI, cooperative scheduled UDP. Respect SDCC budget."
+  state = "active"
+  revision = 10
+
+[[node]]
+  id = "M2I"
+  title = "Integrate and review routed adoption"
+  parent = "M2"
+  needs = ["M2D", "M2F", "M2Q"]
+  body = "Independent review. Native plus MIPS and both boards. Re-run physical M1 gate if bench changes."
+  state = "todo"
+  revision = 8
+
+[[node]]
+  id = "M2Q"
+  title = "Independent end-to-end test harness"
+  parent = "M2"
+  body = "Reproducible rtlsim plus real daemon in isolated namespaces. Static and DHCP, negative cases and restarts. Keep M1 tests."
+  state = "active"
+  revision = 11
