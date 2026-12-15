@@ -1,6 +1,6 @@
 # rtlpgd • Ethernet and routed adoption
 
-See [the plan](PLAN.md). Each daemon instance manages one explicitly nominated switch. It records ownership and liveness. Configuration deployment, cryptographic authentication and encryption are still pending. Use an isolated bench VLAN. A participant on this segment may read or replay credentials, impersonate a peer or disrupt adoption. An ACK is a liveness indication, not proof of identity.
+See [the plan](PLAN.md). Each daemon instance manages one explicitly nominated switch. It records ownership and liveness. After enrollment the operator can [import a first saved snapshot](import.md) without overwriting an existing file. Configuration deployment, cryptographic authentication and encryption are still pending. Use an isolated bench VLAN. A participant on this segment may read or replay credentials, impersonate a peer or disrupt adoption. An ACK is a liveness indication, not proof of identity.
 
 ## Run the daemon
 
@@ -25,7 +25,7 @@ save
 
 Check for pending before accepting and online before saving. An acceptance stages one change. Use discard to cancel before apply. The switch keeps its local configuration. Pending OM edits and timed apply windows block adoption. Use `do controller.reject` for a 60-second pause. To unbind locally use `do controller.release`, `apply`, `save`. To re-enroll, retire the old registry entry on the controller as a separate administrative action while the service is stopped.
 
-The ctrl task wakes once per second. Registration retries every five seconds, acknowledged peers check in every 30 seconds, and a missing ACK for 75 seconds means offline. The owner persists until released or reset. Inspect `get state.sched.task.ctrl` for maximum execution time. The binding currently occupies OM records in the normal startup sector, excluded from text configuration exports. A factory reset, replacing the sector or applying defaults can remove it. Move ownership to independent storage before remote config deployment.
+The ctrl task wakes once per second. Registration retries every five seconds, acknowledged peers check in every 30 seconds, and a missing ACK for 75 seconds means offline. The owner persists until released or reset. Inspect `get state.sched.task.ctrl` for maximum execution time. The binding currently occupies OM records in the normal startup sector, excluded from text configuration exports. On an enrolled switch, ordinary load default preserves the active binding and web password. Explicit release and factory reset still remove ownership. The local startup sector is reserved for local settings and must never be overwritten by the controller.
 
 ### DHCP-assisted adoption
 
