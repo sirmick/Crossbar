@@ -40,6 +40,15 @@ int main(int argc, char **argv)
 	fwrite(out.digest,1,sizeof out.digest,stdout);
 	fwrite(out.data,1,out.length,stdout);
 	fflush(stdout);
-	if (getchar()!=EOF) assert(!publication_current(dir,&out));
+	int command=getchar();
+	if (command=='c') {
+		/* Force the cached inode and timestamps to collide with the
+		 * replacement, independently of filesystem allocation policy. */
+		struct stat replacement;
+		assert(!fstatat(dir,"published",&replacement,AT_SYMLINK_NOFOLLOW));
+		assert(out.stamp.st_size==replacement.st_size);
+		out.stamp=replacement;
+	}
+	if (command!=EOF) assert(!publication_current(dir,&out));
 	return 0;
 }

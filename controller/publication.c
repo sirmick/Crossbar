@@ -63,6 +63,7 @@ static int valid_file(const struct stat *st)
 	       st->st_size>=(off_t)HEADER_SIZE+8 && st->st_size<=(off_t)sizeof(struct published);
 }
 
+/* Keep the inode pinned until the final pathname check. */
 static int current(int dir, const struct stat *old)
 {
 	struct stat st;
@@ -72,9 +73,35 @@ static int current(int dir, const struct stat *old)
 	       st.st_mtim.tv_sec==old->st_mtim.tv_sec && st.st_mtim.tv_nsec==old->st_mtim.tv_nsec;
 }
 
+static uint64_t decode_revision(const uint8_t bytes[8])
+{
+	uint64_t revision=0;
+	for (unsigned i=0;i<8;i++) revision=(revision<<8)|bytes[i];
+	return revision;
+}
+
 int publication_current(int dir, const struct publication *loaded)
 {
-	return current(dir,&loaded->stamp);
+	/* Inodes can be reused within one timestamp tick between wakes.
+	 * Read only the monotonic revision from the immutable publication. */
+	int fd=openat(dir,PUBLISHED,O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
+	if (fd<0) return 0;
+	struct stat st;
+	uint8_t bytes[8];
+	int ok=!fstat(fd,&st) && valid_file(&st) &&
+	       st.st_dev==loaded->stamp.st_dev && st.st_ino==loaded->stamp.st_ino &&
+	       pread(fd,bytes,sizeof bytes,offsetof(struct published,revision))==sizeof bytes &&
+	       decode_revision(bytes)==loaded->revision && current(dir,&loaded->stamp);
+	return !close(fd) && ok;
+}
+
+static int valid_contents(const struct published *file, size_t size)
+{
+	uint8_t digest[32];
+	checksum(file,size,digest);
+	return !memcmp(file->checksum,digest,32) && !memcmp(file->magic,"RCP1",4) &&
+	       valid_target(file) && !memcmp(file->data,"\0RC1",4) &&
+	       file->data[4]+256u*file->data[5]==size-HEADER_SIZE-8;
 }
 
 /* Only ENOENT on the initial open means no revision floor. */
@@ -82,16 +109,10 @@ static int read_file(int dir, struct published *file, struct stat *st, uint64_t 
 {
 	int fd=openat(dir,PUBLISHED,O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
 	if (fd<0) return errno==ENOENT ? 0 : -1;
-	int ok=!fstat(fd,st) && valid_file(st) && read(fd,file,sizeof *file)==st->st_size;
+	int ok=!fstat(fd,st) && valid_file(st) && read(fd,file,sizeof *file)==st->st_size &&
+	       valid_contents(file,st->st_size) && current(dir,st);
 	if (close(fd) || !ok) return -1;
-	uint8_t digest[32];
-	checksum(file,st->st_size,digest);
-	if (memcmp(file->checksum,digest,32) || memcmp(file->magic,"RCP1",4) ||
-	    !valid_target(file) || memcmp(file->data,"\0RC1",4) ||
-	    (file->data[4]+256*file->data[5])!=st->st_size-(off_t)HEADER_SIZE-8 ||
-	    !current(dir,st)) return -1;
-	*revision=0;
-	for (unsigned i=0;i<8;i++) *revision=(*revision<<8)|file->revision[i];
+	*revision=decode_revision(file->revision);
 	return *revision ? 1 : -1;
 }
 

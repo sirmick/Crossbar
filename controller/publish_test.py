@@ -138,10 +138,19 @@ with tempfile.TemporaryDirectory(dir="build") as tmp:
         watch.communicate(b"x", timeout=10)
         assert watch.returncode == 0
     assert check(load) == expected(2)
+    # Two atomic replacements with identical targets and RC1 bytes.
+    with sp.Popen(load, stdin=sp.PIPE, stdout=sp.PIPE) as watch:
+        snapshot = expected(2)
+        assert watch.stdout.read(len(snapshot)) == snapshot
+        check(args(3))
+        check(args(4))
+        watch.communicate(b"c", timeout=10)
+        assert watch.returncode == 0
+    assert check(load) == expected(4)
     credential.write_bytes(b"b" * 32)
     check(load, False)
     check(args(1), False)
-    check(args(2), False)
+    check(args(4), False)
     mode.write_bytes(b"static")
     controller.unlink()
     target = maximum, "SWGT024_V2_0_UNMANAGED", "a" * 31
