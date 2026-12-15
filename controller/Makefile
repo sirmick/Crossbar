@@ -5,7 +5,8 @@ CFLAGS += -std=c11 -Wall -Wextra -Werror
 all: build/rtlpgd build/rtlpg-import build/rtlpg-compile build/rtlpg-publish
 
 PUBLISH_READER = publication.c sha256.c
-PUBLISH_HEADERS = publication.h publish.h sha256.h ../shared/revision.h \
+PUBLISH_HEADERS = publication.h publish.h sha256.h ../shared/sha256_core.h \
+	../shared/revision.h \
 	../shared/controller.h ../shared/tftp.h
 DAEMON_SRC = rtlpgd.c delivery.c tftp.c $(PUBLISH_READER)
 build/rtlpgd: $(DAEMON_SRC) delivery.h $(PUBLISH_HEADERS)

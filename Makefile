@@ -327,12 +327,13 @@ SRCS = \
 	ntp.c \
 	syslog.c \
 	timer.c \
-	udp_apps.c \
-	crypto/chacha20.c
+	udp_apps.c
 
 ifdef DIGEST_SUFFIX
 SRCS += crypto/digest.c
 CC_FLAGS += -DDIGEST_ENABLED$(if $(filter sim,$(DIGEST)), -DDIGEST_SIM)
+else
+SRCS += crypto/chacha20.c
 endif
 
 # RTL837x
@@ -394,7 +395,10 @@ include loopflags.mk
 BANKED_SRCS = $(filter-out $(RESIDENT_SRCS),$(SRCS))
 BANKED_OBJS = $(BANKED_SRCS:%.c=$(BUILDDIR)/%.rel)
 RESIDENT_OBJS = $(filter-out $(BANKED_OBJS),$(OBJS))
-ASM_OBJS = $(BUILDDIR)/crtbank.rel $(BUILDDIR)/crc16.rel $(BUILDDIR)/crypto/chacha_8051.rel
+ASM_OBJS = $(BUILDDIR)/crtbank.rel $(BUILDDIR)/crc16.rel
+ifndef DIGEST_SUFFIX
+ASM_OBJS += $(BUILDDIR)/crypto/chacha_8051.rel
+endif
 # What is linked: every object in SRCS order, a banked one as its placed copy.
 LINK_OBJS = $(foreach o,$(OBJS),$(if $(filter $(o),$(BANKED_OBJS)),$(BUILDDIR)/placed/$(patsubst $(BUILDDIR)/%,%,$(o)),$(o))) $(ASM_OBJS)
 BANKED_FLAGS = --codeseg BANKED --constseg BANKED
