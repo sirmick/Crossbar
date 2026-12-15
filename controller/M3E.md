@@ -112,3 +112,36 @@ M3EC, M3EF and M3EA cover controller, receiver and approved transaction
 integration. M3EI reviews the result before M3T isolated end-to-end
 failure injection. Synthetic fixtures only, fresh network namespaces
 for network tests, no physical writes or deployments. Elder stays on M1.
+
+## Combined probe budget
+
+Local experiment using an archive of a0685b82 plus the change from
+3ab3698d to 5ecb67a5. Both probes are linked without callers. Use the
+patched toolchain with the common comparison version for each machine
+listed above. Set dbg and help to the values in the table.
+
+```sh
+make -j6 MACHINE="$m" LAYOUT=compact DIGEST=1 OM_STRICT=1 \
+    OM_DBG="$dbg" OM_HELP="$help" GIT_VERSION=3ab3698d SDCC_REV=8954637b
+make -j4 -C test -f om_strict.mk strict
+```
+
+| Debug | Help | KeepLink free B1/B2/B3 | SWGT024 free B1/B2/B3 | XDATA used | Stack capacity |
+|---|---|---|---|---:|---:|
+| 1 | 1 | placement failed | placement failed | — | — |
+| 0 | 1 | 910/887/876 | 886/877/860 | 31839 | 131 |
+| 0 | 0 | 1266/1248/1265 | 1228/1251/1250 | 31832 | 131 |
+
+Both default-feature placements first failed on the 512-byte om/om_vlan
+object. The two probes add 4205 banked bytes together in the debug-off,
+help-on builds. Dropping help recovers 1106 bytes on either board.
+There is no profile decision yet. Measure the incremental cost of each
+transport, transaction state machine and journal before selecting features.
+Retain diagnostic access during simulator qualification. Measure stack and
+scheduler timing again with concurrent liveness and a real caller.
+
+The combined source passed the host strict suite (108 cases per board
+and two synthetic boundary cases). The dense KeepLink fixture grew from
+3783 to 3851 bytes after local fields were merged. That leaves only 22
+bytes below the proposed 3873-byte packed limit before additional framing.
+A maximum public length alone cannot guarantee that a merged save fits.
