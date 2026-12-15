@@ -15,6 +15,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 MAC = bytes.fromhex("00e04c900912")
+CTRL_MAC = bytes.fromhex("020000000025")
 GW, CLIENT = "192.168.10.1", "192.168.10.247"
 SERVER, OTHER = "192.0.2.2", "192.0.2.3"
 PORT, SPORT = 49268, 49269
@@ -64,8 +65,9 @@ def network():
         enter = ["nsenter", "-n", "-t", pid, "-F"]
         ip("link", "add", "uplink", "type", "veth", "peer", "name", "ctrl0", "netns", pid)
         ip("addr", "add", "192.0.2.1/24", "dev", "uplink")
-        ip("link", "set", "uplink", "up")
-        for command in ("link set ctrl0 up", f"addr add {SERVER}/24 dev ctrl0",
+        ip("link", "set", "uplink", "address", MAC.hex(":"), "up")
+        for command in (f"link set ctrl0 address {CTRL_MAC.hex(':')} up",
+                        f"addr add {SERVER}/24 dev ctrl0",
                         f"addr add {OTHER}/24 dev ctrl0", "route add default via 192.0.2.1"):
             subprocess.run([*enter, "ip", *command.split()], check=True)
         Path("/proc/sys/net/ipv4/ip_forward").write_text("1\n")
@@ -95,19 +97,31 @@ def provision(d, key):
     path = d / "registry" / MAC.hex() / "passkey"
     path.parent.mkdir(parents=True)
     path.write_bytes(key)
+    path.with_name("mode").write_bytes(b"static")
 
 
 def test_daemon(d, enter):
     with udp("192.0.2.1", SPORT) as client, udp("192.0.2.1", 0) as wrong:
         client.settimeout(2)
 
+        # rtlpgd limits successful replies per transport per monotonic second.
+        # Wait before negative probes too, or a valid reply could be suppressed.
+        next_probe = 0.0
+
+        def pace():
+            time.sleep(max(0, next_probe - time.monotonic()))
+
         def ignore(data, source=client, dest=SERVER):
+            pace()
             source.sendto(data, (dest, PORT))
             check(not select.select([client, wrong], [], [], .25)[0], "unexpected UDP reply")
 
         def exchange(data):
+            nonlocal next_probe
+            pace()
             client.sendto(data, (SERVER, PORT))
             reply, addr = client.recvfrom(65535)
+            next_probe = time.monotonic() + 1.05
             check(addr == (SERVER, PORT), "reply endpoint")
             return reply
 
@@ -127,6 +141,8 @@ def test_daemon(d, enter):
             check(exchange(req) == offer, "duplicate discovery rotated offer")
         with daemon(d, enter):
             check(exchange(req) == offer, "pending offer changed across restart")
+            ignore(packet(REGISTER, 2, key))
+            ignore(packet(HEARTBEAT, 2, key, peer))
             ignore(packet(REGISTER, 2, key, MAC))
             ignore(packet(REGISTER, 2, bytes(32), peer))
             for kind in (REGISTER, REGISTER, HEARTBEAT):
@@ -135,10 +151,37 @@ def test_daemon(d, enter):
             ignore(req)
         path = d / "registry" / MAC.hex() / "passkey"
         check(path.read_bytes() == key and not path.stat().st_mode & 0o077, "stored key")
+        with daemon(d, enter):
+            for kind in (REGISTER, HEARTBEAT):
+                ignore(packet(kind, 10, key))
+                ignore(packet(kind, 10, key, MAC))
+                check(exchange(packet(kind, 11, key, peer)) == packet(ACK, 11, peer=peer),
+                      "lost discovered ID after restart")
+
         static = d / "static"
         provision(static, key)
+        for base in (20, 30):
+            with daemon(static, enter):
+                for seq, kind in enumerate((REGISTER, HEARTBEAT), base):
+                    ignore(packet(kind, seq, key, MAC))
+                    check(exchange(packet(kind, seq, key)) == packet(ACK, seq), "static ACK")
+
+        # Even the correct credential cannot move a UDP enrollment to Ethernet.
+        with daemon(d, enter), socket.socket(socket.AF_PACKET, socket.SOCK_RAW,
+                                            socket.htons(0x88b5)) as link:
+            link.bind(("uplink", 0))
+            for kind in (REGISTER, HEARTBEAT):
+                pace()
+                link.send(CTRL_MAC + MAC + b"\x88\xb5" + packet(kind, 40, key)[6:])
+                check(not select.select([link], [], [], .25)[0], "UDP enrollment accepted on L2")
+            check(exchange(packet(REGISTER, 41, key, peer)) == packet(ACK, 41, peer=peer),
+                  "UDP pin lost after L2 probe")
+
         with daemon(static, enter):
-            check(exchange(packet(REGISTER, 3, key)) == packet(ACK, 3), "static ACK")
+            controller = (static / "registry" / "controller-id").read_bytes()
+            for kind in (REGISTER, HEARTBEAT):
+                ignore(packet(kind, 50, key, controller))
+            check(exchange(packet(REGISTER, 51, key)) == packet(ACK, 51), "static ID changed")
 
 
 @contextmanager
@@ -293,7 +336,7 @@ def test_dhcp(d, args):
                 if not index:
                     redirect.sendto(ack, target)
                     wrong_port.sendto(ack, target)
-                    for bad in (packet(ACK, seq ^ 1, peer=peer), packet(ACK, seq, peer=MAC),
+                    for bad in (packet(ACK, seq), packet(ACK, seq ^ 1, peer=peer), packet(ACK, seq, peer=MAC),
                                 packet(ACK, seq, key, peer), b"X"+ack[1:]):
                         server.sendto(bad, target)
                     state(cmd, "connecting")

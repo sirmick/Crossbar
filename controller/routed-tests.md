@@ -10,10 +10,12 @@ tests run as root.
 
 ```sh
 make -B -C controller
-make -j8 MACHINE=KEEPLINK_KP_9000_9XHPML_V1_2 LAYOUT=compact
-# Select the newly built image if the output directory has older builds.
-set -- output/KEEPLINK_KP_9000_9XHPML_V1_2-compact/rtlplayground-boot-*.bin
-image="$1"
+machine=KEEPLINK_KP_9000_9XHPML_V1_2
+make -j8 MACHINE="$machine" LAYOUT=compact
+# Ask GNU Make for this build's filename, including any dirty suffix.
+image=$(make -s MACHINE="$machine" LAYOUT=compact \
+    --eval='print-boot: ; @echo $(BUILDDIR)/rtlplayground-boot-$(FILENAME_EXTENSION).bin' print-boot)
+test -f "$image" || exit 1
 sudo unshare --net python3 -B controller/daemon_test.py
 sudo unshare --net python3 -B controller/routed_test.py m1 "$image"
 sudo unshare --net python3 -B controller/routed_test.py daemon
@@ -34,7 +36,20 @@ test network and flash as sensitive even with disposable tokens.
 | m1 | TAP-local rtlpgd and rtlsim. Accept, apply, save, masking and online status before and after restarting both. |
 | daemon | A Python UDP client on 192.0.2.1 talks directly across veth to rtlpgd on 192.0.2.2. Checks listener selection against a second address, client port, malformed requests, allowlisted MAC, key, ID, sequence echo, duplicate discovery and registration, pending restart, ownership, heartbeat and static registration with zero ID. |
 | dhcp | Real rtlsim with a Python DHCP server and independent UDP peer. Checks option 60 and request for 43 in DISCOVER and REQUEST. The hint includes padding, an unknown TLV, address, nondefault port, version and end. Tests invalid replies, competing offers, local acceptance, lost ACK, retry, save, changed hint on reboot, heartbeat loss, offline and recovery. Allow several minutes for boot and firmware timers. |
-| static | Real rtlsim on 192.168.10.247/24 via tap0 and 192.168.10.1 to rtlpgd across veth at 192.0.2.2. Preload registry/&lt;mac without separators&gt;/passkey, set address and passkey via CLI, apply and save, then restart both. Ethernet frames cannot cross the router. |
+| static | Real rtlsim on 192.168.10.247/24 via tap0 and 192.168.10.1 to rtlpgd across veth at 192.0.2.2. Preload the static registry, set address and passkey via CLI, apply and save, then restart both. Ethernet frames cannot cross the router. |
+
+The daemon fixture waits at least 1.05 seconds after receiving a reply
+before sending another probe, including probes that should go unanswered.
+This keeps the one-reply-per-monotonic-second limit from masking a failure.
+
+For static tests, create two private files in `registry/<12 lowercase MAC hex digits>/`.
+The fixture writes a 32-byte lowercase hex token to `passkey` and exactly
+`static` (six bytes) to `mode`, both 0600 with no newline. Static REGISTER
+and HEARTBEAT use a zero ID, echoed by ACK, even after daemon restart.
+The daemon case also tries the daemon's actual nonzero ID against this static
+record and expects silence. Discovered UDP registrations require the offered
+ID. The test rejects zero during pending registration and after restart,
+tries the same secret over Ethernet, then confirms the original UDP pin.
 
 The DHCP peer uses 198.51.100.2 on the router's loopback so the switch must
 resolve its gateway. A new hint points at 198.51.100.3 after reboot. The
@@ -49,6 +64,11 @@ the veth. Both daemon and static stop at daemon startup on M1 because the
 extra IPv4 listener argument is unsupported. The dhcp case completed a lease
 and failed the vendor class / option request check on M1. Run all cases on
 the merged M2 build before claiming UDP coverage.
+
+In an isolated daemon-only rerun, a2fd0258 passed paced discovery and
+static restart but accepted a UDP owner's credential on Ethernet. That
+revision predates the mode file. Revision 08a861c0 passed the full daemon
+case and the existing Ethernet daemon test. These runs did not use M2 firmware.
 
 These are functional checks. They do not measure exact scheduler timing,
 prove interface binding against a second ingress link, exhaust malformed
