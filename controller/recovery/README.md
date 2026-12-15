@@ -14,14 +14,23 @@ All device state is synthetic. No firmware, service or physical flash access.
 
 ## Recommendation
 
-Keep the installed loader and both update formats. Start with a volatile
-overlay on **both** capacities, gated by explicit local opt-in and measured RAM
-headroom. Keep the durable attempt ledger on the controller. On a verified
-2 MiB part only, the model also evaluates an optional two-sector cache at
-[0x100000, 0x102000). It avoids a re-download but still requires a fresh
-controller grant. Unless transfer cost warrants the extra wear, board audit
-and write path, omit the cache. Never probe this range by writing. On smaller
-chips high addresses can wrap into boot code.
+Preserve the loader and update formats. Require local opt-in. A heartbeat
+outage leaves confirmed forwarding intact indefinitely. Only a trial has a
+rollback deadline. Keep the previous confirmed running payload until the
+trial succeeds, or restore local if there was none. Budget up to two 4096-byte
+buffers plus decoded state, or reload a validated durable copy. If neither
+fits, decline the trial or explicitly plan for local fallback. Check actual
+RAM, bank usage and apply timing before enabling either mode.
+
+| Mode | Offline cold boot | Switch NOR cost |
+|---|---|---|
+| Volatile, 512 KiB or 2 MiB | Local until a fresh online grant | None |
+| Durable, verified 2 MiB only | Highest valid committed revision with a healthy boot history, else local | Four dedicated 4 KiB sectors plus boot marks |
+
+The durable option supports autonomous restart where local startup alone
+would disrupt forwarding. Require verified capacity, erase size, byte program
+semantics, board reservations and installer audit. Reject unknown geometry.
+Never probe by writing high addresses that could wrap into boot code.
 
 ### Why compact has no spare sector
 
@@ -57,55 +66,93 @@ The six reservations total 128 erase sectors.
   [0x80000, 0x8c000) where supported, with bridge transfer at 0x60000
   and legacy config migration from 0x70000. Never mix these profiles in
   place without the migration procedure. Both upload ranges end before
-  the proposed cache. The high loader alias in
+  the proposed slots. The high loader alias in
   [loader/layout.h](../../loader/layout.h) lies beyond 2 MiB and
   alias_place() skips these chips. Require verified geometry, board-specific
   reservations and installer audit before allocating any upper sectors.
   Full-chip programming can destroy everything.
 
+### Could compact staging be time-shared?
+
+In principle four aligned sectors such as [0x44000, 0x48000) avoid the
+loader's initial drop_upload erase, bridge data, legacy startup and loader
+stage. They overlap actual application bytes. This would explicitly change
+M2C's staging contract and sacrifice persistence across updates. It is
+excluded from this model and recommendation.
+
+A future design would need exclusive access, verified invalidation of **both**
+commits before the first update write, no overlay access while upload,
+conversion, copy, migration or recovery is pending, and a guaranteed way to
+distinguish stale firmware bytes after interruption. Never clear progress to
+make room. Require local fallback even after a cancelled upload, and a fresh
+publication after install. Audit every writer including web, serial recovery,
+older firmware, bridge images and installers. In particular the existing
+loader's xmodem() stages via LDR_UPLOAD independently of the application.
+An early abort can leave old overlay sectors intact and drop_upload() only
+cleans the leading 16 KiB. An application-only interlock cannot enforce the
+contract with this loader. Do not enable compact persistence on that basis.
+
 ## Contract exercised by the model
 
-1. Boot local every time. The running offer represents a complete managed
-   nonsecret configuration over schema defaults, retaining local ownership
-   and credentials. Firmware must isolate candidate/save from this view so a
-   manual save cannot accidentally promote it. No merge or ASIC apply is
-   simulated. A timeout before or after confirmation restores local operation.
-   A broken local management path requires local repair.
-2. Validate in RAM against an independently authorized manifest binding a
-   unique enrollment epoch, exact machine, schema/build identity, positive
-   64-bit revision, length and SHA-256. The 4096 bytes include the 8-byte
-   RC1 header, leaving 4088 record bytes. The model checks canonical codec
-   round trip, CRC, skipped fields, controller settings and secrets. The
-   geometry test exercises the storage ceiling with opaque bytes. Production
-   still needs strict bounded parsing and cross-field validation.
-3. Serialize per enrollment. Persist the attempted high-water mark and pending
-   grant atomically **before** allowing activation or cache writes. A crash
-   here sacrifices a revision safely. On large NOR erase only the inactive
-   slot, program, then verify readback. Length, digest and active slot live
-   in the controller ledger, leaving a full sector per payload. Cuts during
-   erase/program leave the confirmed copy intact. Boot ignores both slots
-   until authorized. A corrupt cache falls back to local.
-4. Only a successful post-apply check-in for this grant commits confirmation
-   and switches slots. A failed trial requires a higher published revision.
-   An exact previous confirmation can be retried online under a fresh grant.
-   Mark it blocked before reactivation until check-in succeeds, so a crash
-   cannot loop even after intervening failed publishes. Offline rollback is
-   always to local. Controller ledger loss or rollback must disable delivery
-   pending reconciliation or fresh enrollment.
-5. Upgrade boots local, disables opt-in and invalidates old target offers.
-   Require a compatible new publication. Factory reset and release must
-   revoke the epoch and ignore residual cache bytes even across downgrade.
-   [flash_job.c](../../flash_job.c) handles CLI and runtime button reset.
-   The 10–30 second boot hold in boot.c calls flash_default_config() directly.
-   Both erase local startup and copy only 0x200 default bytes. Neither clears
-   a future overlay. The model invalidates ownership logically without writing
-   that sector. A new enrollment needs a distinct epoch. Physical sanitization
-   of cached nonsecret settings is a separate concern.
+* Start from local credentials and ownership. The overlay is a complete
+  nonsecret configuration over schema defaults. Isolate candidate/save so
+  manual saves cannot promote it. The model retains RC1 bytes and identity,
+  without simulating ASIC apply or OM merging.
+* Require an online, session-bound grant for every new trial. Validate the
+  exact enrollment epoch, machine, schema/build, positive 64-bit revision,
+  length and SHA-256 against the authorized offer. The 4096-byte ceiling
+  includes the 8-byte RC1 header. Check canonical codec round trip, CRC,
+  skipped fields, controller records and secrets. Production still needs
+  bounded parsing and cross-field validation.
+* Serialize grants per enrollment. Persist the attempted high-water mark
+  before activation. A lost grant consumes the attempt. Only successful
+  post-apply check-in confirms a trial. A failed revision requires a higher
+  publication. Volatile mode also permits an exact previous confirmation
+  under a fresh grant, blocked until check-in so a failed reactivation cannot
+  loop. Controller ledger loss or rollback requires reconciliation before
+  further grants. Offline boot never reads the ledger.
 
-Ledger replacement, fresh session authorization, deadline and check-in are
-abstract events. No disk durability, authentication, timing, flash electrical
-behavior or reset atomicity is proven. TFTP, a plaintext token and an untrusted
-digest cannot establish freshness or authenticity. Require replay-resistant
-session binding, durable controller commits, serialized update/reset jobs,
-bank/RAM/timing measurements and simulator power-cut testing before a receiver.
-This is layout evidence only.
+### Durable commit and recovery
+
+At [0x100000, 0x102000) store two bare payloads. Pair each with a metadata
+sector 0x2000 bytes higher, ending at 0x104000. Erase inactive metadata
+first, then erase, program and verify its payload. Only after check-in write
+OVL1, little-endian revision and length, SHA-256 of the JSON target tuple,
+payload SHA-256 and a SHA-256 checksum of the header. Verify then program
+a final zero commit byte. Keep the previous slot. Cuts before commit can
+leave the controller ahead of the device. Reconcile the actual boot revision
+and publish higher, never infer device durability from the acknowledgment.
+
+On boot validate marker, header, binding, digest and RC1 before selection.
+A corrupt newer slot can expose an older valid confirmation. A failed boot
+of the selected slot instead forces local startup. Before restoring it,
+program the next erased health byte to FE. Clear it to FC only after a
+local stability milestone independent of heartbeat and loader uptime.
+This cannot promote a trial. An unfinished mark or exhausted log (3985
+boots per commit) forces local recovery until a higher revision. This costs
+two programs per healthy restore and can conservatively quarantine a good
+revision on power loss. Verify repeated partial-page programming limits
+and brownout behavior on the actual part. Byte-prefix cuts approximate NOR
+failures, including cuts before and after the commit marker.
+
+### Invalidation and trust
+
+Upgrade disables opt-in and changes build identity. Release and factory
+reset clear eligibility and the local epoch in the model. Require a fresh
+nonreused epoch on re-enrollment. Before downgrade or re-enabling an old
+build, rotate the binding or invalidate both commits to prevent resurrection.
+These are integration requirements. The synthetic model assumes reliable
+local identity and opt-in state, and leaves stale nonsecret bytes in place.
+
+[flash_job.c](../../flash_job.c) handles CLI and runtime button reset.
+The 10–30 second boot hold in boot.c calls flash_default_config() directly.
+Both erase local startup and copy only 0x200 default bytes. Neither clears
+overlay sectors. All reset and release paths must revoke eligibility durably
+before reuse, including interrupted reset. The model never writes startup.
+
+SHA-256 and CRC detect corruption. Anyone able to replace metadata and bytes
+can recompute them. Offline revocation, malicious rollback and forged grants
+require separate controls such as authenticated manifests and protected
+monotonic state. TFTP and the plaintext token provide no such guarantees.
+Ledger durability, grant freshness, check-in, local health and deadlines
+are abstract events. Require simulator and hardware qualification separately.
