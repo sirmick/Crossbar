@@ -165,6 +165,25 @@ int main(void)
 	assert(prepare() == -1);
 	tftp_stop(server);
 
+	/* A terminal packet and a queued RRQ must expose the idle state
+	 * to the caller before another transfer can start. */
+	for (int aborting = 0; aborting <= 1; aborting++) {
+		static const char cancel[] = "\0\5\0\0abort";
+		static const char final[] = {0, 4, 0, 1};
+		const char *packet = aborting ? cancel : final;
+		size_t len = aborting ? sizeof(cancel) : sizeof(final);
+		start(local, peer, 1);
+		SEND(a, listener, rrq);
+		data(a, 1, 1);
+		assert(sendto(a, packet, len, 0, (struct sockaddr *)&tid, sizeof(tid)) == (ssize_t)len);
+		assert(sendto(b, rrq, sizeof(rrq), 0, (struct sockaddr *)&listener,
+		              sizeof(listener)) == sizeof(rrq));
+		assert(poll(fds, 2, 500) == 2);
+		assert(!tftp_step(server, now) && prepare() == -1);
+		quiet(b);
+		tftp_stop(server);
+	}
+
 	/* Duplicate RRQs consume the retry budget even before the deadline. */
 	start(local, peer, TFTP_BLOCK);
 	SEND(a, listener, rrq);

@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include "compile.h"
 #include <ctype.h>
 #include <errno.h>
 #include <stdint.h>
@@ -414,8 +415,39 @@ static int encode(void)
 	return 1;
 }
 
+const uint8_t *compile_config(const char *machine, FILE *in, size_t *size)
+{
+	if (board) return NULL; /* Single invocation, including on validation failure. */
+	for (unsigned i=0;i<COUNT(boards);i++)
+		if (!strcmp(machine,boards[i].name)) board=boards+i;
+	if (!board) {
+		fprintf(stderr,"unsupported machine\n");
+		return NULL;
+	}
+	for (unsigned i=0;i<board->count;i++) {
+		const struct instance *obj=board->instances+i;
+		memcpy(rows[i].data,obj->defaults,obj->size);
+		if (obj->id==OBJ_VLAN) {
+			vlans[0].vid=1;
+			memcpy(vlans[0].row.data,board->initial,obj->size);
+			nvlans=1;
+		}
+	}
+	if (!read_config(in) || !validate()) {
+		fprintf(stderr,"invalid or unreadable configuration\n");
+		return NULL;
+	}
+	if (!encode()) {
+		fprintf(stderr,"configuration exceeds RC1 limit\n");
+		return NULL;
+	}
+	*size=length;
+	return image;
+}
+
+#ifndef COMPILE_LIBRARY
 /* The rename is the commit point. Never truncate the existing file. */
-static int publish(const char *path, const struct stat *input)
+static int publish(const char *path, const struct stat *input, const uint8_t *data, size_t size)
 {
 	struct stat st;
 	if (lstat(path,&st)) {
@@ -427,7 +459,7 @@ static int publish(const char *path, const struct stat *input)
 	sprintf(tmp,"%s.XXXXXX",path);
 	int fd=mkstemp(tmp), ok=0;
 	if (fd>=0) {
-		ok=write(fd,image,length)==(ssize_t)length && !fsync(fd);
+		ok=write(fd,data,size)==(ssize_t)size && !fsync(fd);
 		if (close(fd)) ok=0;
 		if (ok) ok=!rename(tmp,path);
 		if (!ok) unlink(tmp);
@@ -442,36 +474,19 @@ int main(int argc, char **argv)
 		fprintf(stderr,"usage: rtlpg-compile MACHINE config.om config.bin\n");
 		return 2;
 	}
-	for (unsigned i=0;i<COUNT(boards);i++)
-		if (!strcmp(argv[1],boards[i].name)) board=boards+i;
-	if (!board) {
-		fprintf(stderr,"unsupported machine\n");
-		return 1;
-	}
-	for (unsigned i=0;i<board->count;i++) {
-		const struct instance *obj=board->instances+i;
-		memcpy(rows[i].data,obj->defaults,obj->size);
-		if (obj->id==OBJ_VLAN) {
-			vlans[0].vid=1;
-			memcpy(vlans[0].row.data,board->initial,obj->size);
-			nvlans=1;
-		}
-	}
 	FILE *in=fopen(argv[2],"rb");
 	struct stat input;
-	int ok=in && !fstat(fileno(in),&input) && read_config(in);
-	if (in && fclose(in)) ok=0;
-	if (!ok || !validate()) {
-		fprintf(stderr,"invalid or unreadable configuration\n");
+	if (!in || fstat(fileno(in),&input)) {
+		fprintf(stderr,"unreadable configuration\n");
 		return 1;
 	}
-	if (!encode()) {
-		fprintf(stderr,"configuration exceeds RC1 limit\n");
-		return 1;
-	}
-	if (!publish(argv[3],&input)) {
+	size_t size;
+	const uint8_t *data=compile_config(argv[1],in,&size);
+	if (fclose(in) || !data) return 1;
+	if (!publish(argv[3],&input,data,size)) {
 		fprintf(stderr,"cannot publish configuration\n");
 		return 1;
 	}
 	return 0;
 }
+#endif

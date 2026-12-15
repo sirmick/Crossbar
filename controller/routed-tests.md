@@ -118,3 +118,22 @@ reproduce a legacy daemon directory, and stages the new application at
 unchanged startup sector, original credential, zero skipped config records,
 export redaction and reconnection without another acceptance. This is a
 loader test starting from a completed upload. It never contacts Elder.
+
+## M3D publication and delivery
+
+Run from the repository root with the network prerequisites above. For
+MIPS, export `STAGING_DIR` pointing to the OpenWrt staging directory and
+install QEMU user-mode support on the build host.
+
+```sh
+make -C controller test-publish-delivery
+make -C controller test-publish-delivery-mips
+```
+
+Both targets run the importer, compiler, publisher and daemon with synthetic
+discovered and static peers. The MIPS target runs all four binaries under
+QEMU. The test compares the complete transfer with the compiler output,
+replaces a publication mid-transfer, queues another read at completion and
+revokes the registry entry. No physical switch or flash image is involved.
+The separate `test-delivery` target uses a stub reader and checks expiry
+against real timers.
