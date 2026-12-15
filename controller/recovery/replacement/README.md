@@ -1,5 +1,8 @@
 # M3ES • Can startup survive a cut?
 
+See the [M3EJ tagged startup follow-up](tagged.md) for durable association,
+query generation and compatible rescue assumptions.
+
 Review experiment at 3ab3698d. No storage allocation or firmware change.
 From the repo root with Python 3.8+ and a host C preprocessor, run
 
