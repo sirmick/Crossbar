@@ -1,8 +1,9 @@
-/* rtlpgd M1. One explicitly enrolled peer on an isolated Ethernet segment. */
+/* rtlpgd. One explicitly enrolled peer on an isolated management network. */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
 #include <linux/if_packet.h>
 #include <linux/if_ether.h>
 #include <net/if.h>
@@ -47,19 +48,49 @@ static int directory(const char *path)
 static void replace(int dir, const char *name, const void *data, size_t len, int durable)
 {
 	const char *tmp = ".next";
-	int f = openat(dir,tmp,O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW,0600);
+	if (unlinkat(dir,tmp,0) && errno!=ENOENT) die(tmp);
+	int f = openat(dir,tmp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
 	if (f < 0 || write(f,data,len)!=(ssize_t)len || (durable && fsync(f)) ||
 	    close(f) || renameat(dir,tmp,dir,name) || (durable && fsync(dir))) die(name);
 }
 
-static int read_key(int dir, const char *name, uint8_t *out)
+static int read_private(int dir, const char *name, uint8_t *out, size_t len)
 {
-	int f = openat(dir,name,O_RDONLY|O_NOFOLLOW);
+	int f = openat(dir,name,O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
 	if (f < 0 && errno==ENOENT) return 0;
 	struct stat st;
-	if (f<0 || fstat(f,&st) || st.st_size!=RC_KEY || !S_ISREG(st.st_mode) ||
-	    (st.st_mode & 077) || read(f,out,RC_KEY)!=RC_KEY || close(f)) die(name);
+	if (f<0 || fstat(f,&st)) die(name);
+	if (!S_ISREG(st.st_mode) || st.st_uid!=geteuid() || (st.st_mode & 077) ||
+	    st.st_size!=(off_t)len || read(f,out,len)!=(ssize_t)len) {
+		fprintf(stderr,"invalid private file: %s\n",name);
+		exit(1);
+	}
+	if (close(f)) die(name);
 	return 1;
+}
+
+static int read_key(int dir, const char *name, uint8_t *out)
+{
+	if (!read_private(dir,name,out,RC_KEY)) return 0;
+	for (int i=0;i<RC_KEY;i++) {
+		if ((out[i]<'0' || out[i]>'9') && (out[i]<'a' || out[i]>'f')) {
+			fprintf(stderr,"invalid token: %s\n",name);
+			exit(1);
+		}
+	}
+	return 1;
+}
+
+static void controller_id(int registry, uint8_t *id)
+{
+	if (!read_private(registry,"controller-id",id,6)) {
+		if (getrandom(id,6,0)!=6) die("getrandom");
+		id[0]=(id[0]&0xfc)|2;
+		replace(registry,"controller-id",id,6,1);
+	} else if ((id[0]&3)!=2) {
+		fprintf(stderr,"invalid controller-id\n");
+		exit(1);
+	}
 }
 
 static void new_key(uint8_t *out)
@@ -80,15 +111,49 @@ static long long now(void)
 	return t.tv_sec;
 }
 
+static int unicast(struct in_addr ip)
+{
+	unsigned first=ntohl(ip.s_addr)>>24;
+	return first && first!=127 && first<224;
+}
+
+static int udp_socket(const char *iface, const char *address)
+{
+	struct sockaddr_in local={.sin_family=AF_INET,.sin_port=htons(RC_PORT)};
+	if (inet_pton(AF_INET,address,&local.sin_addr)!=1 || !unicast(local.sin_addr)) {
+		fprintf(stderr,"expected a unicast IPv4 address\n");
+		exit(2);
+	}
+	struct ifaddrs *list;
+	if (getifaddrs(&list)) die("getifaddrs");
+	int found=0;
+	for (struct ifaddrs *a=list;a;a=a->ifa_next) {
+		if (a->ifa_addr && a->ifa_addr->sa_family==AF_INET && !strcmp(a->ifa_name,iface) &&
+		    ((struct sockaddr_in *)a->ifa_addr)->sin_addr.s_addr==local.sin_addr.s_addr)
+			found=1;
+	}
+	freeifaddrs(list);
+	if (!found) {
+		fprintf(stderr,"IPv4 address missing on selected interface\n");
+		exit(2);
+	}
+	int s=socket(AF_INET,SOCK_DGRAM,0);
+	if (s<0 || setsockopt(s,SOL_SOCKET,SO_BINDTODEVICE,iface,strlen(iface)+1) ||
+	    bind(s,(void*)&local,sizeof local)) die("UDP bind");
+	return s;
+}
+
+static const uint8_t zero[RC_KEY];
+
 int main(int argc,char **argv)
 {
 	uint8_t peer[6], key[RC_KEY], self[6];
 	char extra;
-	if (argc!=5 || strlen(argv[1])>=IFNAMSIZ || strlen(argv[2])!=17 ||
+	if ((argc!=5 && argc!=6) || !argv[1][0] || strlen(argv[1])>=IFNAMSIZ || strlen(argv[2])!=17 ||
 	    sscanf(argv[2],"%2hhx:%2hhx:%2hhx:%2hhx:%2hhx:%2hhx%c",
 	           peer,peer+1,peer+2,peer+3,peer+4,peer+5,&extra)!=6 ||
 	    (peer[0]&1) || !memcmp(peer,(uint8_t[6]){0},6)) {
-		fprintf(stderr,"usage: rtlpgd INTERFACE SWITCH-MAC PRIVATE-DIR RUNTIME-DIR\n");
+		fprintf(stderr,"usage: rtlpgd INTERFACE SWITCH-MAC PRIVATE-DIR RUNTIME-DIR [BIND-IPV4]\n");
 		return 2;
 	}
 	umask(077);
@@ -100,9 +165,25 @@ int main(int argc,char **argv)
 	if (mkdirat(registry,id,0700) && errno!=EEXIST) die(id);
 	int dir=openat(registry,id,O_RDONLY|O_DIRECTORY|O_NOFOLLOW);
 	if (dir<0) die(id);
+	struct stat st;
+	if (fstat(dir,&st)) die(id);
+	if (st.st_uid!=geteuid() || (st.st_mode & 077)) {
+		fprintf(stderr,"invalid private switch directory\n");
+		return 1;
+	}
 	int owned=read_key(dir,"passkey",key);
 	int pending=!owned && read_key(dir,"pending",key);
-	int s=socket(AF_PACKET,SOCK_RAW,htons(RC_TYPE));
+	/* Persist provenance before promotion so a restart never treats an
+	 * offered token as an explicitly installed static passkey. */
+	uint8_t marker;
+	int discovered=read_private(dir,"discovered",&marker,1);
+	uint8_t controller[6]={0};
+	int udp=-1;
+	if (argc==6) {
+		udp=udp_socket(argv[1],argv[5]);
+		controller_id(registry,controller);
+	}
+	int s=socket(AF_PACKET,SOCK_RAW,0);
 	struct ifreq req={0};
 	strcpy(req.ifr_name,argv[1]);
 	if (s<0 || ioctl(s,SIOCGIFHWADDR,&req)) die("Ethernet socket");
@@ -111,10 +192,10 @@ int main(int argc,char **argv)
 		.sll_ifindex=(int)if_nametoindex(argv[1]),.sll_halen=6};
 	if (!addr.sll_ifindex || bind(s,(void*)&addr,sizeof addr)) die("bind");
 	memcpy(addr.sll_addr,peer,6);
-	struct pollfd poller={.fd=s,.events=POLLIN};
-	long long seen=0, last_send=-1;
+	struct pollfd poller[2]={{.fd=s,.events=POLLIN},{.fd=udp,.events=POLLIN}};
+	long long seen=0, last_send[2]={-1,-1};
 	unsigned count=0;
-	int dirty=1, online=0;
+	int dirty=1, online=0, routed=0;
 	printf("listening %s for %s\n",argv[1],id);
 	for (;;) {
 		if (online && now()-seen>=75) { online=0; dirty=1; }
@@ -126,31 +207,53 @@ int main(int argc,char **argv)
 			printf("%s %s checkins=%u\n",id,state,count);
 			dirty=0;
 		}
-		int r=poll(&poller,1,1000);
+		int r=poll(poller,2,1000);
 		if (r<0 && errno==EINTR) continue;
-		if (r<0 || (poller.revents & (POLLERR|POLLHUP|POLLNVAL))) die("poll");
+		if (r<0 || (poller[0].revents & (POLLERR|POLLHUP|POLLNVAL))) die("poll");
 		if (!r) continue;
+		/* Alternate when both sockets are busy. A lost UDP reply can
+		 * produce an asynchronous ICMP error on the next receive. */
+		routed=poller[1].revents && (!poller[0].revents || !routed);
+		struct sockaddr_in source;
+		socklen_t len=sizeof source;
 		struct frame f;
-		ssize_t n=recv(s,&f,sizeof f,MSG_TRUNC);
-		if (n<0 && errno!=EINTR) die("recv");
-		if (n!=sizeof f || memcmp(peer,f.src,6) || !RC_VALID(&f.p) ||
-		    f.type[0]!=(RC_TYPE>>8) || f.type[1]!=(uint8_t)RC_TYPE || now()==last_send) continue;
-		struct frame reply={.type={RC_TYPE>>8,(uint8_t)RC_TYPE},
-			.p={.magic={'R','T','L','C'},.version=RC_VERSION}};
-		memcpy(reply.src,self,6);
-		memcpy(reply.dst,peer,6);
-		memcpy(reply.p.seq,f.p.seq,2);
-		if (f.p.kind==RC_DISCOVER && !owned && !memcmp(f.dst,broadcast,6)) {
+		struct rc_datagram datagram;
+		struct rc_packet *p;
+		if (routed) {
+			ssize_t n=recvfrom(udp,&datagram,sizeof datagram,MSG_TRUNC,
+			                   (void*)&source,&len);
+			if (n!=sizeof datagram || len!=sizeof source || source.sin_family!=AF_INET ||
+			    !unicast(source.sin_addr) || source.sin_port!=htons(RC_CLIENT_PORT) ||
+			    memcmp(peer,datagram.mac,6)) continue;
+			p=&datagram.p;
+		} else {
+			ssize_t n=recv(s,&f,sizeof f,MSG_TRUNC);
+			if (n<0 && errno!=EINTR) die("recv");
+			if (n!=sizeof f || memcmp(peer,f.src,6) || f.type[0]!=(RC_TYPE>>8) ||
+			    f.type[1]!=(uint8_t)RC_TYPE ||
+			    memcmp(f.dst,f.p.kind==RC_DISCOVER?broadcast:self,6)) continue;
+			p=&f.p;
+		}
+		if (!RC_VALID(p) || now()==last_send[routed]) continue;
+		struct rc_packet response={.magic={'R','T','L','C'},.version=RC_VERSION};
+		memcpy(response.seq,p->seq,2);
+		if (p->kind==RC_DISCOVER && !owned && !memcmp(p->key,zero,RC_KEY) &&
+		    !memcmp(p->reserved,zero,6)) {
 			if (!pending) {
 				new_key(key);
 				replace(dir,"pending",key,RC_KEY,1);
 				pending=dirty=1;
 			}
-			reply.p.kind=RC_OFFER;
-			memcpy(reply.p.key,key,RC_KEY);
-		} else if ((f.p.kind==RC_REGISTER || f.p.kind==RC_HEARTBEAT) && !memcmp(f.dst,self,6)
-		           && (owned || (pending && f.p.kind==RC_REGISTER)) && !memcmp(key,f.p.key,RC_KEY)) {
+			response.kind=RC_OFFER;
+			memcpy(response.key,key,RC_KEY);
+			if (routed) memcpy(response.reserved,controller,6);
+		} else if ((p->kind==RC_REGISTER || p->kind==RC_HEARTBEAT) &&
+		           (owned || (pending && p->kind==RC_REGISTER)) && !memcmp(key,p->key,RC_KEY)) {
+			if (memcmp(p->reserved,routed?controller:zero,6) &&
+			    !(routed && owned && !discovered && !memcmp(p->reserved,zero,6))) continue;
 			if (!owned) {
+				replace(dir,"discovered","1",1,1);
+				discovered=1;
 				if (renameat(dir,"pending",dir,"passkey") || fsync(dir)) die("register");
 				owned=1;
 				pending=0;
@@ -158,9 +261,20 @@ int main(int argc,char **argv)
 			online=dirty=1;
 			seen=now();
 			count++;
-			reply.p.kind=RC_ACK;
+			response.kind=RC_ACK;
+			memcpy(response.reserved,p->reserved,6);
 		} else continue;
-		if (sendto(s,&reply,sizeof reply,0,(void*)&addr,sizeof addr)<0) perror("sendto");
-		else last_send=now();
+		ssize_t sent;
+		if (routed) {
+			datagram.p=response;
+			sent=sendto(udp,&datagram,sizeof datagram,0,(void*)&source,len);
+		} else {
+			struct frame reply={.type={RC_TYPE>>8,(uint8_t)RC_TYPE},.p=response};
+			memcpy(reply.src,self,6);
+			memcpy(reply.dst,peer,6);
+			sent=sendto(s,&reply,sizeof reply,0,(void*)&addr,sizeof addr);
+		}
+		if (sent<0) perror("sendto");
+		else last_send[routed]=now();
 	}
 }
