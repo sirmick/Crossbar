@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 28
+revision = 30
 legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulation, M3D integrated at e08902b8, M3E architecture review"
 
 [[node]]
@@ -270,9 +270,9 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   template = "step"
   parent = "M3E"
   needs = ["M3EH", "M3EP", "M3ES", "M3EV"]
-  body = "Review first wave and obtain owner decision before committing to storage and recovery."
+  body = "Review first wave and obtain owner decision before committing to storage and recovery. Prefer existing crypto. Assess sharing existing SHA-256 with controller, preserve M3D integrity and avoid a second production implementation. See controller/M3E.md."
   state = "todo"
-  revision = 3
+  revision = 29
 
 [[node]]
   id = "M3ES"
@@ -280,8 +280,8 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   template = "step"
   parent = "M3E"
   body = "Compare startup replacement options on both geometries in a host model. Preserve ownership, loader, updates, reset. No firmware writes."
-  state = "reported"
-  revision = 28
+  state = "done"
+  revision = 30
 
 [[node]]
   id = "M3EV"
