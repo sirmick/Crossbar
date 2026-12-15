@@ -38,3 +38,20 @@ failed directory sync can leave a visible snapshot with uncertain durability.
 Run `make -C controller test-import` for native tests. To exercise a cross
 build run `python3 -B controller/import_test.py qemu-mips -L "$tc" "$binary"`
 with the OpenWrt toolchain root and target binary.
+
+## Integration check
+
+With the sibling simulator and tests described in [routed tests](routed-tests.md)
+and curl installed, build both tools and run the following from the repo root.
+Use a compact KeepLink boot image from the same branch.
+
+```sh
+make -C controller all
+sudo unshare --net python3 -B controller/snapshot_test.py "$image"
+```
+
+The test compares the authenticated HTTP download with the serial export,
+tests publication and refusal to overwrite an edit, and checks the candidate
+before and after local CLI replay. It then reboots and verifies the original
+controller credential, nondefault web login and edited file. This is a
+read-only import. Only the test operator replays commands on the simulator.

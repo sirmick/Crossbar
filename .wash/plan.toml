@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 55
+revision = 57
 legend = "M1 • Adopt Elder’s KeepLink from its local CLI and maintain a registered heartbeat. C11 controller + cooperative OM firmware."
 
 [[node]]
@@ -127,5 +127,5 @@ legend = "M1 • Adopt Elder’s KeepLink from its local CLI and maintain a regi
   parent = "M2C"
   needs = ["M2CH", "M2CF"]
   body = "Save, snapshot, retry, preserve user changes, prove ownership on reboot. Document workflow."
-  state = "todo"
-  revision = 45
+  state = "done"
+  revision = 57
