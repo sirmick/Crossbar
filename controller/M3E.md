@@ -201,3 +201,25 @@ The [compact association](recovery/replacement/compact-association.md)
 would require a revised STATUS exchange and retained ledger history.
 Its illustrative 4006 B ceiling precedes any boot freshness mechanism.
 Neither a sector reservation nor a durability policy is selected.
+
+## Review outcome and next gates
+
+Mick chose compatible rescue images (Wash decision
+2156475f6a2a7e3f6bea42344a52739e). During an interrupted save, require
+a recovery-aware image that resolves the journal before reading or changing
+startup. Keep the loader and serial rescue path. An operator forcing an
+unaware image through serial recovery during this window is outside the
+guarantee. The existing loader cannot enforce this restriction. A planned
+downgrade must drain and verify pending state, check compatibility and
+prevent stale replay. This decision does not allocate 0x7e000.
+
+Use SHA-256 for the existing M3D publication digest. Prefer a single source
+for the controller and bounded firmware compression work. Keep ChaCha20
+available in source for future use. Its stream cipher cannot compute this
+digest. Do not add new primitives. The digest detects corruption, and
+authenticated delivery remains a separate milestone.
+
+M3EO fixes local rollback reporting. M3EB assesses a shared SHA-256 core.
+M3EJ tests a tagged journal with synthetic power cuts. M3ED requires a
+further design decision before implementing persistence. M3EC can proceed
+with the transport-independent host attempt ledger in parallel.

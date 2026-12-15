@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 30
+revision = 34
 legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulation, M3D integrated at e08902b8, M3E architecture review"
 
 [[node]]
@@ -211,10 +211,10 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   title = "Managed apply, confirmation and persistence"
   template = "step"
   parent = "M3E"
-  needs = ["M3ER", "M3EF"]
+  needs = ["M3ER", "M3EF", "M3EO", "M3ED", "M3EB"]
   body = "Implement approved recovery design in simulation. Include interrupted save and failed undo."
   state = "todo"
-  revision = 3
+  revision = 34
 
 [[node]]
   id = "M3EC"
@@ -271,8 +271,8 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   parent = "M3E"
   needs = ["M3EH", "M3EP", "M3ES", "M3EV"]
   body = "Review first wave and obtain owner decision before committing to storage and recovery. Prefer existing crypto. Assess sharing existing SHA-256 with controller, preserve M3D integrity and avoid a second production implementation. See controller/M3E.md."
-  state = "todo"
-  revision = 29
+  state = "done"
+  revision = 33
 
 [[node]]
   id = "M3ES"
@@ -291,3 +291,43 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   body = "RAM RC1 strict validation and merged startup sizing. Preserve local decode, credentials and candidate isolation. Measure both boards."
   state = "done"
   revision = 27
+
+[[node]]
+  id = "M3EB"
+  title = "Reuse a single SHA-256 core"
+  template = "step"
+  parent = "M3E"
+  needs = ["M3ER"]
+  body = "Share existing digest work between host and SDCC. Preserve API, vectors and scheduling. Measure omitting uncalled ChaCha objects in probe builds."
+  state = "todo"
+  revision = 34
+
+[[node]]
+  id = "M3ED"
+  title = "Recovery design decision"
+  template = "step"
+  parent = "M3E"
+  needs = ["M3EJ"]
+  body = "Discuss capacity, freshness and recovery constraints with Mick before persistence implementation."
+  state = "todo"
+  revision = 34
+
+[[node]]
+  id = "M3EJ"
+  title = "Tagged startup and redo simulation"
+  template = "step"
+  parent = "M3E"
+  needs = ["M3ER"]
+  body = "Host cut model only. Test compact association, boot freshness and compatible rescue. Owner review before allocation."
+  state = "todo"
+  revision = 34
+
+[[node]]
+  id = "M3EO"
+  title = "Report failed timeout rollback accurately"
+  template = "step"
+  parent = "M3E"
+  needs = ["M3ER"]
+  body = "Fix OM event and add host regressions for success and failure. Preserve existing recovery."
+  state = "todo"
+  revision = 34
