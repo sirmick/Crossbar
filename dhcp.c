@@ -281,9 +281,21 @@ static void parse_opts(void)
 	}
 }
 
+static void reset_lease_timing(void)
+{
+	dhcp_state.lease = 0;
+	dhcp_state.renewal = 0;
+	dhcp_state.rebind = 0;
+	dhcp_state.dhcp_timer = 0;
+}
+
 void parse_dhcp(void)
 {
-	if (uip_len < sizeof(struct dhcp_pkt) + 4 ||
+	/* uIP derives uip_len from the IP header. Require UDP to cover
+	 * exactly that payload before consuming any DHCP fields. */
+	__xdata struct uip_udpip_hdr *h = (__xdata struct uip_udpip_hdr *)&uip_buf[UIP_LLH_LEN];
+	if (h->udplen != HTONS(uip_len + UIP_UDPH_LEN) ||
+	    uip_len < sizeof(struct dhcp_pkt) + 4 ||
 	    DHCP_P->type != 2 || DHCP_P->hw != DHCP_HW_TYPE_ETH || DHCP_P->hw_len != 6 ||
 	    memcmp(DHCP_P->client_addr, uip_ethaddr.addr, 6) ||
 	    memcmp(DHCP_P->tid, &dhcp_state.transaction_id, 4) || !valid_opts())
@@ -305,6 +317,8 @@ void parse_dhcp(void)
 		write_char('\n');
 		dhcp_send_request();
 	} else if (dhcp_state.state == DHCP_REQUEST_SENT && DHCP_OPT[dhcp_state.opt_ptr++] == DHCP_MESSAGE_ACK) {
+		/* Only this ACK supplies lease times, never an earlier offer or ACK. */
+		reset_lease_timing();
 		parse_opts();
 		controller_hint(DHCP_OPT + vendor, vendor_size);
 		print_string("DHCP ACK, our IP is "); dhcp_print_ip(dhcp_state.current_ip);
@@ -349,6 +363,7 @@ void dhcp_start(void) __banked
 	 * runs the state machine too and the timers count down once per socket. */
 	if (dhcp_state.state != DHCP_OFF)
 		dhcp_stop();
+	reset_lease_timing();
 	uip_ipaddr(server, 255,255,255,255);
 	dhcp_state.conn = uip_udp_new(&server, HTONS(DHCPC_SERVER_PORT));
 	dhcp_state.current_ip[0] = dhcp_state.current_ip[1] = dhcp_state.current_ip[2] = dhcp_state.current_ip[3] = 0;

@@ -3194,6 +3194,73 @@ static void saved_dhcp_boot(void)
 	dhcp_stop();
 }
 
+/* Drive an actual renewal through uIP. The controller shares uip_buf,
+ * so keep a copy of the reply header for each injected datagram. */
+static void dhcp_renewal_cases(void)
+{
+	uint8_t initial[] = {53,1,2,51,4,0,0,14,16,43,6,1,4,10,0,0,8,255};
+	const uint8_t shorter[] = {53,1,5,51,4,0,0,0,20,43,6,1,4,10,0,0,9,255};
+	const uint8_t explicit_t1[] = {53,1,5,51,4,0,0,0,20,58,4,0,0,0,7,59,4,0,0,0,17,255};
+	uint8_t header[240];
+	struct dhcp_state before;
+	om_init();
+	controller_init();
+	uip_init();
+	dhcp_state.state = DHCP_OFF;
+	dhcp_start();
+	uip_udp_periodic(0);
+	DATA[0] = 2;
+	memcpy(DATA+16, (uint8_t[]){192,168,2,3}, 4);
+	memcpy(header, DATA, sizeof header);
+	memcpy(DATA+240, initial, sizeof initial);
+	input_udp(67,68,240+sizeof initial);
+	uip_input();
+	initial[2] = 5;
+	memcpy(DATA, header, sizeof header);
+	memcpy(DATA+240, initial, sizeof initial);
+	input_udp(67,68,240+sizeof initial);
+	uip_input();
+	CHECK(dhcp_state.lease == 3600 && dhcp_state.renewal == 1800 &&
+	      dhcp_state.dhcp_timer == 1800, "first ACK derives half-lease T1");
+	dhcp_state.dhcp_timer = 0;
+	uip_udp_periodic(0);
+	CHECK(dhcp_state.state == DHCP_REQUEST_SENT, "renewal in progress");
+	memcpy(&before, &dhcp_state, sizeof before);
+	for (int longer = 0; longer <= 1; longer++) {
+		memcpy(DATA, header, sizeof header);
+		memcpy(DATA+240, shorter, sizeof shorter);
+		input_udp(67,68,240+sizeof shorter);
+		/* Short declaration stops just before option 43. */
+		UDPH->udplen = HTONS(UIP_UDPH_LEN + 240 + (longer ? sizeof shorter + 1 : 9));
+		uip_input();
+		CHECK(!memcmp(&before, &dhcp_state, sizeof before),
+		      "inconsistent UDP length leaves DHCP state untouched");
+		for (int i=0; i<15; i++) controller_tick();
+		uip_udp_periodic(1);
+		CHECK(uip_len == UIP_IPUDPH_LEN + 52 && DGRAM->p.kind == RC_DISCOVER &&
+		      !memcmp(UDPH->destipaddr, initial+13, 4),
+		      "inconsistent UDP length leaves previous hint intact");
+	}
+	memcpy(DATA, header, sizeof header);
+	memcpy(DATA+240, shorter, sizeof shorter);
+	input_udp(67,68,240+sizeof shorter);
+	uip_input();
+	CHECK(dhcp_state.lease == 20 && dhcp_state.renewal == 10 &&
+	      dhcp_state.dhcp_timer == 10, "shorter lease recomputes omitted T1");
+	dhcp_state.dhcp_timer = 0;
+	uip_udp_periodic(0);
+	memcpy(DATA, header, sizeof header);
+	memcpy(DATA+240, explicit_t1, sizeof explicit_t1);
+	input_udp(67,68,240+sizeof explicit_t1);
+	uip_input();
+	CHECK(dhcp_state.renewal == 7 && dhcp_state.dhcp_timer == 7 &&
+	      dhcp_state.rebind == 17, "explicit T1 and T2 honored");
+	dhcp_start();
+	CHECK(!dhcp_state.lease && !dhcp_state.renewal && !dhcp_state.rebind &&
+	      !dhcp_state.dhcp_timer, "DHCP restart forgets previous lease timing");
+	dhcp_stop();
+}
+
 static void udp_cases(void)
 {
 	const uint8_t id[6] = {2,3,4,5,6,7};
@@ -3389,6 +3456,7 @@ int main(int argc, char **argv)
 	fuzz();
 	controller_cases();
 	option_cases();
+	dhcp_renewal_cases();
 	udp_cases();
 	printf("\n%d checks, %d failed\n", tests_run, tests_failed);
 	return tests_failed != 0;
