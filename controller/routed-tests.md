@@ -58,6 +58,16 @@ and require another REGISTER with a fresh sequence at the original endpoint.
 They vary source address, port, ID, sequence, key and switch MAC. Static
 rejects nonzero IDs. DHCP rejects zero and mismatched nonzero IDs.
 
+On both boots a TAP packet socket checks the IPv4 source of DHCP DISCOVER
+and REQUEST before Linux input routing can discard an off-subnet packet.
+Both must originate at `0.0.0.0:68`. The fixture adds no fallback route
+for a stale address. On boot 2 it delays OFFER by six seconds, spanning
+the initial registration timer. It rejects switch UDP traffic from port
+49269 during acquisition through receipt of REQUEST. Allow up to 90 seconds
+per DHCP message or controller packet (including gateway ARP) and 30 seconds
+for the CLI to report the lease after ACK. Failures identify the boot and
+packet phase without dumping packet contents.
+
 The DHCP peer uses 198.51.100.2 on the router's loopback so the switch must
 resolve its gateway. A new hint points at 198.51.100.3 after reboot. The
 test requires continued use of the original endpoint. The static case
@@ -68,8 +78,9 @@ independently checks actual forwarding through the router to a second stack.
 At 89354674 the native build, compact KeepLink build, existing Ethernet
 daemon test and m1 case passed. A separate UDP echo smoke check passed across
 the veth. Both daemon and static stop at daemon startup on M1 because the
-extra IPv4 listener argument is unsupported. The dhcp case completed a lease
-and failed the vendor class / option request check on M1. Run all cases on
+extra IPv4 listener argument is unsupported. Before the source check, the dhcp case completed a lease
+and failed the vendor class / option request check on M1. The stricter
+fixture catches M1's boot 1 DISCOVER from 192.168.10.247 immediately. Run all cases on
 the merged M2 build before claiming UDP coverage.
 
 In an isolated daemon-only rerun, a2fd0258 passed paced discovery and

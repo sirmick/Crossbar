@@ -1,6 +1,6 @@
 """Isolated controller protocol tests. See routed-tests.md for invocation."""
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import os
 from pathlib import Path
 import re
@@ -252,26 +252,62 @@ def integrated(d, enter, args):
             check("state=online" in (d / "run" / MAC.hex()).read_text(), "daemon offline")
 
 
-def lease(sock, address, port):
+@contextmanager
+def acquisition_monitor():
+    # Observe ingress before Linux can drop packets from an unroutable source.
+    # Start before boot so the first DISCOVER cannot race the console prompt.
+    with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0800)) as tap:
+        tap.bind(("tap0", 0))
+        yield tap
+
+
+def acquisition_packet(tap, phase, timeout, *, quiet=False):
+    deadline = time.monotonic() + timeout
+    while select.select([tap], [], [], max(0, deadline - time.monotonic()))[0]:
+        ip_data, link = tap.recvfrom(65535)
+        if link[4] != MAC or len(ip_data) < 28 or ip_data[9] != socket.IPPROTO_UDP:
+            continue
+        offset = (ip_data[0] & 15) * 4
+        check(20 <= offset <= len(ip_data) - 8, f"{phase}: invalid IPv4 header")
+        src, dst, size = struct.unpack_from("!HHH", ip_data, offset)
+        address = socket.inet_ntoa(ip_data[12:16])
+        check(src != SPORT, f"{phase}: controller traffic before lease from {address}")
+        if dst != 67:
+            continue
+        check((address, src) == ("0.0.0.0", 68),
+              f"{phase}: expected 0.0.0.0:68, got {address}:{src}")
+        check(not quiet, f"{phase}: unexpected DHCP retransmission")
+        check(248 <= size <= len(ip_data) - offset, f"{phase}: invalid UDP length")
+        return ip_data[offset+8:offset+size]
+    check(quiet, f"{phase}: no DHCP packet within {timeout}s")
+
+
+def lease(sock, tap, address, port, index):
     hint = (b"\x00\x09\x01x\x01\x04" + socket.inet_aton(address) +
             b"\x02\x02" + struct.pack("!H", port) + b"\x03\x01\x01\xff")
     gw = socket.inet_aton(GW)
-    advertised = True
-    for kind in (1, 3):
-        data, source = sock.recvfrom(4096)
-        check(source[1] == 68 and data[28:34] == MAC and data[236:240] == b"\x63\x82\x53\x63",
-              "DHCP client header")
+    for kind, name in ((1, "DISCOVER"), (3, "REQUEST")):
+        phase = f"boot {index+1} DHCP {name}"
+        data = acquisition_packet(tap, phase, 90)
+        check(data[28:34] == MAC and data[236:240] == b"\x63\x82\x53\x63",
+              f"{phase}: bad client header")
         options = {}
         i = 240
-        while data[i] != 255:
+        while i < len(data) and data[i] != 255:
             tag = data[i]
             i += 1
             if tag:
+                check(i < len(data), f"{phase}: missing option length")
                 size = data[i]
+                check(i + 1 + size <= len(data), f"{phase}: truncated option")
                 options[tag] = data[i+1:i+1+size]
                 i += size + 1
-        check(options[53] == bytes([kind]), "DHCP message type")
-        advertised &= options.get(60) == b"RTLPlayground" and 43 in options.get(55, b"")
+        check(options.get(53) == bytes([kind]), f"{phase}: wrong DHCP message type")
+        check(options.get(60) == b"RTLPlayground" and 43 in options.get(55, b""),
+              f"{phase}: missing vendor class or option 43 request")
+        if index and kind == 1:
+            # Span the initial registration timer, below DHCP's 30s retry.
+            acquisition_packet(tap, "boot 2 delayed OFFER", 6, quiet=True)
         reply = bytearray(data[:240])
         reply[0] = 2
         reply[16:20] = socket.inet_aton(CLIENT)
@@ -279,7 +315,6 @@ def lease(sock, address, port):
                   b"\x01\x04\xff\xff\xff\x00\x03\x04" + gw +
                   b"\x33\x04\x00\x00\x0e\x10" + bytes([43, len(hint)]) + hint + b"\xff")
         sock.sendto(reply.ljust(300, b"\0"), ("255.255.255.255", 68))
-    return advertised
 
 
 def test_peer(d, args):
@@ -295,21 +330,27 @@ def test_peer(d, args):
             udp(host, PORT) as wrong_port:
         dhcp.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"tap0\0")
         dhcp.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        dhcp.settimeout(45)
 
         def receive(kind, *, allow_offline=False):
-            ready = select.select([server, redirect, wrong_port], [], [], 60)[0]
-            check(ready == [server], f"missing or misdirected packet kind {kind}")
+            name = {DISCOVER: "DISCOVER", REGISTER: "REGISTER", HEARTBEAT: "HEARTBEAT"}[kind]
+            phase = f"boot {index+1} controller {name}"
+            ready = select.select([server, redirect, wrong_port], [], [], 90)[0]
+            check(ready, f"{phase}: no packet within 90s including ARP resolution")
+            check(redirect not in ready, f"{phase}: sent to alternate address")
+            check(wrong_port not in ready, f"{phase}: sent to default port")
             raw, source = server.recvfrom(65535)
+            check(len(raw) == WIRE.size, f"{phase}: invalid length {len(raw)}")
             kind_seen, seq = WIRE.unpack(raw)[3:5]
             if allow_offline and kind_seen == REGISTER:
                 kind = REGISTER
             expected = packet(kind, seq) if kind == DISCOVER else packet(kind, seq, key, peer)
-            check(source == target and raw == expected, f"invalid packet kind {kind}")
+            check(source == target, f"{phase}: unexpected source {source[0]}:{source[1]}")
+            check(raw == expected, f"{phase}: invalid payload or unexpected kind {kind_seen}")
             return (kind, seq) if allow_offline else seq
 
         for index in range(2):
-            with boot(d, args, index) as cmd:
+            monitor = nullcontext() if static else acquisition_monitor()
+            with monitor as tap, boot(d, args, index) as cmd:
                 if static:
                     if not index:
                         cmd("set controller.address " + host)
@@ -321,10 +362,12 @@ def test_peer(d, args):
                     if not index:
                         cmd("set mgmt.mode dhcp")
                         cmd("apply")
-                    advertised = lease(dhcp, alt if index else host, port)
-                    time.sleep(.5)
-                    check(b"leasing" in cmd("get state.mgmt.dhcp.state"), "DHCP lease")
-                    check(advertised, "DHCP vendor class / option request")
+                    lease(dhcp, tap, alt if index else host, port, index)
+                    tap.close()
+                    deadline = time.monotonic() + 30
+                    while b"leasing" not in cmd("get state.mgmt.dhcp.state"):
+                        check(time.monotonic() < deadline, f"boot {index+1}: DHCP ACK not applied")
+                        time.sleep(.5)
                     if not index:
                         seq = receive(DISCOVER)
                         offer = packet(OFFER, seq, key, peer)
