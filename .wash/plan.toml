@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 69
+revision = 74
 legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulation, M3 compiler, TFTP and recovery model"
 
 [[node]]
@@ -135,8 +135,8 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   title = "Native C11 RC1 compiler and differential tests"
   parent = "M3"
   body = "Controller-side CLI, generated schema, MIPS, binary parity with Python and firmware."
-  state = "active"
-  revision = 61
+  state = "done"
+  revision = 74
 
 [[node]]
   id = "M3B"
@@ -151,8 +151,8 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   title = "Flash layout and rollback model"
   parent = "M3"
   body = "Executable NOR simulation including power cuts, failed registration, software upgrade and 512 KiB limits."
-  state = "active"
-  revision = 68
+  state = "reported"
+  revision = 72
 
 [[node]]
   id = "M3D"
