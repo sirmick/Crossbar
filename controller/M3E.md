@@ -28,8 +28,9 @@ when adding schema rows. Both profiles report the same VERSION_SW at a
 given commit. Distinguish incompatible profiles before using build strings
 as schema identities.
 
-Default XDATA gap [0x6262,0xbfe0) is 23934 B before the fixed crash
-record. Two 4096 B arrays would leave 15742 B before new state. The map
+Default contiguous XDATA gap [0x6262,0xbf00) is 23710 B before the fixed
+ChaCha20 workspace (crypto/chacha20.c). Reserve the crash record at
+0xbfe0 as well. Two 4096 B arrays leave 15518 B before new state. The map
 already includes running, candidate and rollback objects spaced 2432 B
 apart. Internal stack capacity is 151 B by default, 152 B without debug.
 Keep SHA workspace in XDATA. Verify stack paint under load.
@@ -145,3 +146,20 @@ and two synthetic boundary cases). The dense KeepLink fixture grew from
 3783 to 3851 bytes after local fields were merged. That leaves only 22
 bytes below the proposed 3873-byte packed limit before additional framing.
 A maximum public length alone cannot guarantee that a merged save fits.
+
+## Crypto reuse constraint
+
+Prefer existing implementations. The linked ChaCha20 stream cipher has
+no production caller identified here. It cannot compute the public SHA-256
+digest in shared/revision.h. The RC1 CRC checks the record itself and
+cannot establish that the bytes match a particular M3D offer.
+
+Keep DIGEST off by default. Before choosing a production implementation,
+evaluate a single shared SHA-256 core with platform-specific scheduling
+and storage. The existing controller/sha256.c assumes wide integer
+promotions, a 64-word automatic schedule and synchronous processing.
+A direct SDCC build needs review of those assumptions. Preserve controller
+C11 portability, publication bytes and test vectors. Avoid adding new
+primitives or a custom ChaCha construction. Any alternative to SHA-256
+for delivery requires explicit protocol review. Plaintext lab delivery
+remains unauthenticated.
