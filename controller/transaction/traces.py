@@ -24,10 +24,10 @@ class Machine:
         self.image = b"x" * 1024
         self.published = 1
         self.eligible = self.ledger_ok = True
-        self.live = self.ticket = self.attempt = self.saved = None
+        self.live = self.ticket = self.saved = None
         self.phase = "idle"
         self.applies = self.writes = 0
-        self.outcome = "none"
+        self.decisions = {}  # Durable by ticket, independent of live authority.
 
     def arm(self):
         if self.phase != "idle" or not self.eligible or not self.ledger_ok:
@@ -48,9 +48,16 @@ class Machine:
         return True
 
     def current(self, t):
-        return (self.eligible and self.ledger_ok and t == self.live and
-                t.epoch == self.epoch and t.revision == self.published and
-                self.now < self.live_end)
+        live = self.live
+        if live is None:
+            return False
+        # Assess the live binding independently of the incoming ticket.
+        if (not self.eligible or not self.ledger_ok or live.epoch != self.epoch
+                or live.path != self.path or live.revision != self.published
+                or self.now >= self.live_end):
+            self.live = None
+            return False
+        return t == live
 
     def get(self, t, block):
         if not self.current(t) or self.now >= self.fetch_end or self.tries >= 5:
@@ -91,12 +98,11 @@ class Machine:
         if kind == "ready":
             if t.revision > self.high:
                 self.high = t.revision
-                self.attempt = t
-                self.outcome = "granted"
-            if self.attempt == t and self.outcome == "granted":
+                self.decisions[t] = "granted"
+            if self.decisions.get(t) == "granted":
                 return "grant", t, via
-        if kind == "applied" and self.attempt == t:
-            self.outcome = "authorized"
+        if kind == "applied" and self.decisions.get(t) in ("granted", "authorized"):
+            self.decisions[t] = "authorized"
             return "confirm", t, via
 
     def reply(self, kind, t, via):
@@ -127,29 +133,41 @@ class Machine:
         if self.phase in ("fetch", "ready", "trial") and self.now >= self.deadline:
             self.abort(undo)
 
-    def persist(self, committed, verified):
+    def persist(self, committed, verified, undo=True):
+        """Committed is ground truth. Verified means selection is known."""
         if self.phase != "saving":
             raise RuntimeError("no authorization")
         if committed:
             self.saved = self.ticket
             self.startup = self.running
-        if verified and committed:
-            self.abort()
+        if not verified:
+            self.abort(undo=False)  # Unknown selection. Do not attempt undo.
+        elif not committed:
+            self.abort(undo)
         else:
-            self.abort(undo=False)
+            self.live = self.ticket = None
+            self.phase = "idle"
 
     def boot(self):
         self.abort()
         self.eligible = False
 
+    def verified_result(self, t):
+        """Readback evidence establishes history only, even on a late RESULT."""
+        if (self.eligible and self.ledger_ok and t is not None
+                and t.epoch == self.epoch and t.path == self.path
+                and self.decisions.get(t) in ("authorized", "verified")):
+            self.decisions[t] = "verified"
+            return True
+        return False
+
     def reconcile(self):
-        # Fresh status exchange abstracted. Only exact durable identity matches.
-        if (self.eligible and self.phase == "idle" and self.ledger_ok
-                and self.attempt and self.attempt.epoch == self.epoch
-                and self.saved == self.attempt and self.startup == self.attempt.revision
-                and self.outcome == "authorized"):
-            self.observed = self.startup
-            self.outcome = "verified"
+        # Only fresh STATUS updates the last observed startup revision.
+        if self.eligible and self.ledger_ok and self.phase == "idle":
+            self.observed = 0
+            if (self.saved and self.startup == self.saved.revision
+                    and self.verified_result(self.saved)):
+                self.observed = self.startup
 
 
 class Traces(unittest.TestCase):
@@ -312,6 +330,79 @@ class Traces(unittest.TestCase):
         self.assertIsNone(m.get(t, 1))
         m.reply(*m.request(t, "applied", "l2"))
         self.assertEqual(m.phase, "saving")
+
+    def test_restored_eligibility_cannot_revive_grant(self):
+        m = Machine()
+        t = m.trial()
+        m.eligible = False
+        self.assertIsNone(m.request(t, "applied", "udp"))
+        m.eligible = True
+        self.assertIsNone(m.request(t, "applied", "udp"))
+        self.assertIsNone(m.request(t, "ready", "udp"))
+        m.tick(30)
+        self.assertEqual((m.running, m.high, m.writes), (0, 1, 0))
+
+    def test_revocation_cannot_recall_sent_confirm(self):
+        m = Machine()
+        t = m.trial()
+        delayed = m.request(t, "applied", "udp")
+        m.eligible = False
+        self.assertIsNone(m.request(t, "applied", "udp"))
+        m.eligible = True
+        self.assertIsNone(m.request(t, "applied", "udp"))
+        m.reply(*delayed)
+        self.assertEqual((m.phase, m.writes), ("saving", 1))
+
+    def test_lost_result_survives_newer_timeout(self):
+        m = Machine()
+        old = m.trial()
+        m.reply(*m.request(old, "applied", "udp"))
+        m.persist(True, True)
+        m.published = 2
+        newer = m.trial()
+        m.tick(30)
+        m.reconcile()
+        self.assertEqual((m.observed, m.high), (1, 2))
+        self.assertEqual(m.decisions, {old: "verified", newer: "granted"})
+        self.assertFalse(m.verified_result(newer))
+
+    def test_late_result_only_updates_history(self):
+        m = Machine()
+        old = m.trial()
+        m.reply(*m.request(old, "applied", "udp"))
+        m.persist(True, True)
+        m.published = 2
+        newer = m.trial()
+        m.reply(*m.request(newer, "applied", "udp"))
+        m.persist(True, True)
+        m.reconcile()
+        self.assertFalse(m.verified_result(old._replace(session=99)))
+        self.assertTrue(m.verified_result(old))
+        self.assertTrue(m.verified_result(old))
+        self.assertEqual(m.decisions, {old: "verified", newer: "verified"})
+        self.assertEqual((m.observed, m.high), (2, 2))
+
+    def test_definite_precommit_failure_restores_old(self):
+        m = Machine()
+        old = m.trial()
+        m.reply(*m.request(old, "applied", "udp"))
+        m.persist(True, True)
+        m.published = 2
+        t = m.trial()
+        m.reply(*m.request(t, "applied", "udp"))
+        m.persist(False, True)
+        self.assertEqual((m.phase, m.running, m.startup, m.saved), ("idle", 1, 1, old))
+        self.assertEqual(m.high, 2)
+        self.assertFalse(m.arm())
+
+    def test_definite_precommit_failure_undo_fault(self):
+        m = Machine()
+        t = m.trial()
+        m.reply(*m.request(t, "applied", "udp"))
+        m.persist(False, True, undo=False)
+        self.assertEqual((m.phase, m.running, m.startup), ("fault", 1, 0))
+        m.published = 2
+        self.assertFalse(m.arm())
 
     def test_missing_ledger_and_revision_overflow(self):
         m = Machine()

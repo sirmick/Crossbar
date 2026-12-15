@@ -52,6 +52,10 @@ back to an older activation protocol.
   it. Recheck before each send, transfer wake and decision, including
   registry identity, active key, opt-in and current publication. Cancel
   on expiry, replacement, pending registration, revocation or peer change.
+  On observing loss, retire the controller ticket permanently. Restored
+  eligibility requires a fresh query for activation. Preserve high water and prior
+  decisions. A mismatched packet alone cannot retire a valid binding.
+  Packets already sent remain subject to switch deadlines and local checks.
   Rate-limit separately from heartbeat. One active ticket per device.
   Reject competing queries while busy. Duplicates retain original deadlines.
 
@@ -108,7 +112,10 @@ decode, apply and undo to cooperative steps.
    and read back exact merged bytes and associated ticket. The public
    digest covers only the delivered bytes. Never export a digest of local
    secrets. On definite precommit failure with old startup verified, undo.
-   On uncertain outcome inhibit writes and further trials, report unknown
+   Verified undo returns to idle with the old startup identity and the
+   failed revision consumed. Failed undo enters local recovery even if
+   old startup is intact. On uncertain outcome skip undo, inhibit writes
+   and further trials, report unknown
    and require local verification or boot recovery. Blind retry or undo
    can diverge from the selected startup.
 5. **RESULT and reconciliation.** RESULT adds one outcome byte (verified,
@@ -120,7 +127,11 @@ decode, apply and undo to cooperative steps.
    local, unknown or fault status. Use current enrollment and liveness
    independently of offer expiry. Only exact matching readback evidence
    for an authorized attempt establishes durable success. Keep historical
-   success distinct from current boot state. A local edit invalidates the
+   success distinct from current boot state. A verified RESULT, including
+   a late duplicate, updates only its exact authorized ticket in history.
+   Only fresh STATUS updates the last observed startup. An unmatched or
+   local startup clears the managed observation. Neither operation lowers
+   high water or restores live authority. A local edit invalidates the
    association. If storage cannot retain it, require operator reconciliation.
 
 Use monotonic local timers, expiry before packet dispatch, no clock sync.
@@ -139,7 +150,11 @@ cannot recall a delivered authorization.
 
 Keep a private controller ledger separate from replaceable publication,
 with enrollment generation, attempted maximum, ticket, decision and last
-verified evidence. Preserve history needed for unresolved decisions.
+verified evidence. Retain decisions by full ticket across later grants.
+Allow a higher revision while an earlier RESULT remains unresolved.
+A newer timeout can leave that earlier startup selected. Reconcile it
+against its own authorization. If ledger capacity runs out, refuse grants
+before discarding unresolved evidence. The model assumes unbounded history.
 Use writer locking, checked file sync, atomic rename and directory sync
 as in publication. Fail closed on ambiguous sync, corruption or missing
 initialized state. A stale backup can look valid. Require explicit
