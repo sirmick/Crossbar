@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 41
+revision = 44
 legend = "M1 • Adopt Elder’s KeepLink from its local CLI and maintain a registered heartbeat. C11 controller + cooperative OM firmware."
 
 [[node]]
@@ -94,8 +94,8 @@ legend = "M1 • Adopt Elder’s KeepLink from its local CLI and maintain a regi
   parent = "M2"
   needs = ["M2D", "M2F", "M2Q"]
   body = "Independent review. Native plus MIPS and both boards. Re-run physical M1 gate if bench changes."
-  state = "todo"
-  revision = 8
+  state = "done"
+  revision = 44
 
 [[node]]
   id = "M2Q"
