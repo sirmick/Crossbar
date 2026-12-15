@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 23
+revision = 26
 legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulation, M3D integrated at e08902b8, M3E architecture review"
 
 [[node]]
@@ -261,8 +261,8 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   template = "step"
   parent = "M3E"
   body = "Specify common revision, activation and confirmation semantics plus native L2 blocks. Retain UDP/TFTP. Test with synthetic host traces."
-  state = "reported"
-  revision = 22
+  state = "done"
+  revision = 26
 
 [[node]]
   id = "M3ER"
@@ -280,8 +280,8 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   template = "step"
   parent = "M3E"
   body = "Compare startup replacement options on both geometries in a host model. Preserve ownership, loader, updates, reset. No firmware writes."
-  state = "reported"
-  revision = 21
+  state = "active"
+  revision = 25
 
 [[node]]
   id = "M3EV"
@@ -289,5 +289,5 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   template = "step"
   parent = "M3E"
   body = "RAM RC1 strict validation and merged startup sizing. Preserve local decode, credentials and candidate isolation. Measure both boards."
-  state = "active"
-  revision = 20
+  state = "reported"
+  revision = 24
