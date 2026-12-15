@@ -1751,7 +1751,8 @@ void om_settle(uint8_t r) __banked
 		if (a_timeout) {		/* nobody waits for this one */
 			x_add(X_CAND_RUN);
 			om_pend = 0;
-			print_string("event state.cfg.apply rolled_back\n");
+			print_string(om_apply_st == E_CFGAPPLY_ROLLED_BACK ?
+				"event state.cfg.apply rolled_back\n" : "event state.cfg.apply failed\n");
 		}
 	} else {
 		om_apply_st = E_CFGAPPLY_DONE;

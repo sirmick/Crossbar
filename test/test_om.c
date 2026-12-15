@@ -1373,8 +1373,18 @@ static void staging(void)
 	CHECK(applied[2] == 1 && applied[4] == 1 && applied_old[2].mtu == 9000 && applied_new[2].mtu == 1500,
 	      "the rollback re-applies what changed, with the window's values as the old ones");
 	CHECK(!t_strcmp(out_buf, "event state.cfg.apply rolled_back\n"), "the rollback says so on the console");
-	expect("get state.cfg.apply", "state.cfg.apply rolled_back\nok\n");
+	expect("get state.cfg.apply state.cfg.confirm_s", "state.cfg.apply rolled_back\nstate.cfg.confirm_s 0\nok\n");
 	CHECK(!t_strcmp(prompt(), ""), "after the rollback: nothing pending");
+
+	expect("set port.3.mtu 9000", "ok\n");
+	expect("apply 1", "ok\n");
+	CHECK(om_apply_st == E_CFGAPPLY_CONFIRM, "the trial succeeded before the fault");
+	fail_apply_on = 2;	/* fail only the timed undo of port 3 */
+	out_reset();
+	seconds(1);
+	out_buf[out_len] = 0;
+	CHECK(!t_strcmp(out_buf, "event state.cfg.apply failed\n"), "failed undo reports only failure");
+	expect("get state.cfg.apply state.cfg.confirm_s", "state.cfg.apply failed\nstate.cfg.confirm_s 0\nok\n");
 
 	expect("set port.3.mtu 9000", "ok\n");
 	expect("apply 60", "ok\n");
