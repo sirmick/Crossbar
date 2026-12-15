@@ -23,3 +23,9 @@ Build from feat/om a79acca2. Keep the forwarding configuration, management addre
 - The ctrl step peaked at 276 microseconds during the check. One scheduler overrun was attributed to SFP_CONFIG. Investigate separately.
 - Full host suite and isolated simulator passed. The OpenWrt MIPS 24Kc musl binary was 8.9 KiB stripped. Verified CLI start under QEMU, not network operations on physical MIPS.
 - Local bench verification uses sh controller/verify-elder.sh and Elder's private ~/rtlpg-m1 snapshots, helper and serial port. The controller service does not depend on devel or on those testing tools.
+
+## M2 acceptance • 2026-12-15 UTC
+
+Routed discovery and configured endpoints passed isolated Ethernet, DHCP, static peer, native daemon and M1 upgrade tests. The integrated firmware at ffcc7a63 passed both board gates. Kernel delivery of DHCP DISCOVER and REQUEST with source 0.0.0.0 was checked on both boots. On prolonged server loss the preexisting client can continue using an expired lease. Treat this implementation as isolated-lab only.
+
+The snapshot importer and enrolled defaults behavior are integrated. The test with KeepLink 044630af compared authenticated HTTP and serial exports, replayed settings through an intentionally cleared candidate, rechecked login after reboot and retained the operator's edited file. The local RC1 startup sector remains the ownership baseline. Import is an operator action and never deploys a configuration. No M2 flash or daemon change on Elder. Compact builds of the ownership change reached bank headroom warnings (minimum 1009 B KeepLink and 990 B SWGT024 in the clean gate run).
