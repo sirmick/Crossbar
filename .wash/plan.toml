@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 74
+revision = 79
 legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulation, M3 compiler, TFTP and recovery model"
 
 [[node]]
@@ -152,16 +152,16 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   parent = "M3"
   body = "Executable NOR simulation including power cuts, failed registration, software upgrade and 512 KiB limits."
   state = "reported"
-  revision = 72
+  revision = 77
 
 [[node]]
   id = "M3D"
   title = "Operator publishing and revision checks"
   parent = "M3"
   needs = ["M3A", "M3B"]
-  body = "No automatic provisioning from an imported file. Controller opt-in and packet compatibility."
-  state = "todo"
-  revision = 60
+  body = "Contract controller/M3D.md at 630a7b72. Explicit local publication and temporary read-only delivery for the isolated lab."
+  state = "active"
+  revision = 76
 
 [[node]]
   id = "M3E"
@@ -180,3 +180,28 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
   body = "Power loss tests, failed confirmation, restart, rejected targets and upgrade. No hardware changes as part of simulation."
   state = "todo"
   revision = 60
+
+[[node]]
+  id = "M3DP"
+  title = "Compile and publish atomically to enrolled device registry"
+  parent = "M3D"
+  body = "Native publisher, CRC and digest, device binding, revisions and bounded verified publication reader."
+  state = "active"
+  revision = 79
+
+[[node]]
+  id = "M3DS"
+  title = "Gate read-only TFTP on eligible UDP revision checks"
+  parent = "M3D"
+  body = "Daemon poll integration and isolated synthetic peer tests. Disabled by default."
+  state = "active"
+  revision = 78
+
+[[node]]
+  id = "M3DX"
+  title = "Integrate publication and read-only revision checks"
+  parent = "M3D"
+  needs = ["M3DP", "M3DS"]
+  body = "Test with real compiler and daemon on virtual network. M1/M2 regression and MIPS checks."
+  state = "todo"
+  revision = 76
