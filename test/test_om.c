@@ -55,9 +55,11 @@ void print_byte(uint8_t a)
 
 void memcpyc(uint8_t *dst, const uint8_t *src, uint16_t len) { memcpy(dst, src, len); }
 
-/* the flash (flash_dev.c's model) and the flash job's FL_SAVE, as flash_job.c runs it */
+/* the flash (flash_dev.c's model) and the firmware flash job */
 #include "rtl837x_flash.h"
 #include "flash_job.h"
+#include "sched.h"
+#include "crash.h"
 #include "layout.h"
 #include "flash_dev.h"
 #include <setjmp.h>
@@ -68,31 +70,30 @@ uint8_t flash_buf[FLASH_BUF_SIZE];
 void flash_read_bulk(uint8_t *dst) { fd_read(&fl, flash_region.addr, dst, flash_region.len); }
 void flash_sector_erase(void) { fd_erase_sector(&fl, flash_region.addr); if (fl.powercut) longjmp(fl_cut, 1); }
 static int old_ops;		/* program as before 4 B ops were cut at a page */
-void flash_write_bytes(uint8_t *p) { fd_write_ops(&fl, flash_region.addr, p, flash_region.len, !old_ops); if (fl.powercut) longjmp(fl_cut, 1); }
+void flash_write_bytes(uint8_t *p) { fd_write_ops(&fl, flash_region.addr, p, flash_region.len, 0); if (fl.powercut) longjmp(fl_cut, 1); }
 
-uint8_t fl_req, fl_kind;
-uint16_t fl_len;
-static int fl_busy;		/* the job is taken by something else */
-
-uint8_t flash_job_start(void)
+uint8_t up_active, crash_pending;
+static int fl_busy;
+uint8_t task_claim(uint8_t first) { return fl_busy ? SCHED_NONE : 0; }
+void task_wake(uint8_t slot) {}
+uint8_t upload_prog(void) { abort(); }
+uint8_t upload_verify(void) { abort(); }
+uint8_t upload_done(void) { return 0; }
+static jmp_buf button_reset;
+void reset_chip(uint8_t cause)
 {
-	if (fl_kind || fl_busy)
-		return 0;
-	fl_kind = fl_req;
-	return 1;
+	if (cause != CRASH_BUTTON)
+		abort();
+	longjmp(button_reset, 1);
 }
-
-uint32_t fl_addr;
 
 /* sched_step_fine(): the step's time, t_fine_inc more each call (0: never out of time) */
 static uint16_t t_fine, t_fine_inc;
 static int fl_steps;		/* FL_PROG steps of the last save */
 uint16_t sched_step_fine(void) { return t_fine += t_fine_inc; }
 
-static void fl_run(void)	/* the job to its end, as flash_job.c steps it */
+static void legacy_save(void)	/* reproduce the old page-wrap bug for the negative test */
 {
-	if (fl_kind != FL_SAVE)
-		return;
 	fl_addr = CONFIG_START;
 	flash_region.addr = fl_addr;
 	flash_sector_erase();
@@ -112,6 +113,29 @@ static void fl_run(void)	/* the job to its end, as flash_job.c steps it */
 	while (om_save_end())
 		;
 	fl_kind = 0;
+}
+
+static void fl_run(void)
+{
+	if (old_ops) {
+		legacy_save();
+		return;
+	}
+	fl_steps = 0;
+	uint8_t state = S_FL_ERASE;
+	while (state != STEP_END) {
+		uint8_t next;
+		t_fine = 0;
+		switch (state) {
+		case S_FL_ERASE: next = fl_erase(); break;
+		case S_FL_PROG: fl_steps++; next = fl_prog(); break;
+		case S_FL_VERIFY: next = fl_verify(); break;
+		case S_FL_DONE: next = fl_done(); break;
+		default: abort();
+		}
+		if (next != STEP_STAY)
+			state = next;
+	}
 }
 
 /* cmd_parser.c's tokenizer, as far as om.c needs it */
@@ -234,6 +258,9 @@ uint8_t om_do_sys_reset(uint8_t idx) { sys_resets++; return OM_OK; }
 uint8_t om_do_sys_factory_reset(uint8_t idx)
 {
 	sys_factory++;
+	fl_req = FL_FACTORY;
+	if (flash_job_start())
+		return OM_OK;
 	om_fail(OM_E_FLASH_BUSY);
 	return OM_ERR;
 }
@@ -1029,7 +1056,9 @@ static void kinds(void)
 	expect("do sys.reset", "ok\n");
 	CHECK(sys_resets == 1, "do sys.reset: its handler, once");
 	expect("do sys.rnd", "ok\n");
+	fl_busy = 1;
 	expect("do sys.factory_reset", "err sys.factory_reset: the flash is busy\n");
+	fl_busy = 0;
 	CHECK(sys_rnd == 1 && sys_factory == 1, "do sys.rnd, sys.factory_reset: their handlers");
 	expect("set sys.reset on", "err sys.reset: an action: do it\n");
 	expect("do sys", "err sys: hostname led mac reset factory_reset rnd\n");
@@ -3070,6 +3099,94 @@ static void controller_cases(void)
 	CHECK(!cfg_run.controller.passkey[0], "released");
 }
 
+static void ownership_cases(void)
+{
+	om_init();
+	controller_init();
+	expect("save", "ok\n");
+	fd_erase_sector(&fl, DEFAULT_CONFIG_START);
+	fd_load(&fl, DEFAULT_CONFIG_START, fl.mem + CONFIG_START, DEFAULT_CONFIG_LEN);
+	struct cfg_controller unbound = cfg_run.controller;
+
+	expect("set controller.peer 02:03:04:05:06:07", "ok\n");
+	expect("set controller.address 10.0.0.8", "ok\n");
+	expect("set controller.port 49400", "ok\n");
+	CHECK(!strcmp(run("set controller.passkey 0123456789abcdef0123456789abcdef"), "ok\n"), "stage binding key");
+	CHECK(!strcmp(run("set web.password local"), "ok\n"), "stage local password");
+	expect("apply", "ok\n");
+	struct cfg_controller active = cfg_run.controller;
+
+	/* Running is enrolled, saved is unowned, candidate is a release. */
+	expect("do controller.release", "ok\n");
+	expect("load default", "ok\n");
+	expect("get state.cfg.pending", "state.cfg.pending 0\nok\n");
+	CHECK(!memcmp(&cfg_cand.controller, &active, sizeof active) &&
+	      !strcmp(cfg_cand.web.password, "local"), "defaults cancel pending release");
+
+	expect("set port.*.pvid 0", "ok\n");
+	expect("del vlan.1", "ok\n");
+	expect("set web.session_timeout_s 300", "ok\n");
+	expect("apply", "ok\n");
+	expect("save", "ok\n");
+	const char *saved = run("get -s");
+	CHECK(status_ok(saved) && strstr(saved, "del vlan.1\n") &&
+	      strstr(saved, "web.session_timeout_s 300\n") && !strstr(saved, "controller.") &&
+	      !strstr(saved, "password") && !strstr(saved, "01234567") && !strstr(saved, "local"),
+	      "saved export keeps keyed deletions and omits local credentials");
+
+	expect("set controller.port 49401", "ok\n");
+	CHECK(!strcmp(run("set web.password pending"), "ok\n"), "stage candidate password");
+	expect("load default", "ok\n");
+	expect("get -c web.session_timeout_s", "web.session_timeout_s 3600\nok\n");
+	expect("set port.*.pvid 0", "ok\n");
+	expect("del vlan.1", "ok\n");
+	expect("set web.session_timeout_s 600", "ok\n");
+	expect("apply", "ok\n");
+	expect("save", "ok\n");
+	controller_init();
+	boot();
+	expect("get state.cfg.load.skipped web.session_timeout_s", "state.cfg.load.skipped 0\nweb.session_timeout_s 600\nok\n");
+	CHECK(!memcmp(&cfg_run.controller, &active, sizeof active) &&
+	      !strcmp(cfg_run.web.password, "local") && strstr(run("get -s"), "del vlan.1\n"),
+	      "reapplied settings survive reboot with the running binding and password");
+
+	uint8_t enrolled[CONFIG_LEN];
+	memcpy(enrolled, fl.mem + CONFIG_START, sizeof enrolled);
+	expect("do controller.release", "ok\n");
+	expect("apply", "ok\n");
+	expect("save", "ok\n");
+	boot();
+	CHECK(!memcmp(&cfg_run.controller, &unbound, sizeof unbound) &&
+	      !strcmp(cfg_run.web.password, "local"), "explicit release persists without changing login");
+	expect("load default", "ok\n");
+	CHECK(!strcmp(cfg_cand.web.password, "1234"), "unowned defaults restore login");
+
+	for (int button = 0; button <= 1; button++) {
+		fd_erase_sector(&fl, CONFIG_START);
+		fd_load(&fl, CONFIG_START, enrolled, sizeof enrolled);
+		boot();
+		CHECK(cfg_run.controller.passkey[0], "factory reset starts enrolled");
+		crash_pending = 0;
+		if (button) {
+			fl_req = FL_FACTORY_BTN;
+			CHECK(flash_job_start(), "button starts factory job");
+			if (!setjmp(button_reset)) {
+				fl_run();
+				CHECK(0, "button must reset immediately");
+			}
+			fl_kind = 0;
+		} else {
+			expect("do sys.factory_reset", "ok\n");
+			fl_run();
+			CHECK(crash_pending == CRASH_FACTORY, "factory job requests reboot");
+		}
+		boot();
+		CHECK(!memcmp(&cfg_run.controller, &unbound, sizeof unbound) &&
+		      !strcmp(cfg_run.web.password, "1234"), "factory reset clears binding and restores login");
+		expect("get -s", "ok\n");
+	}
+}
+
 static void option_cases(void)
 {
 	struct rc_endpoint ep = {{10,0,0,8}, 49400}, decoded;
@@ -3458,6 +3575,7 @@ int main(int argc, char **argv)
 	option_cases();
 	dhcp_renewal_cases();
 	udp_cases();
+	ownership_cases();
 	printf("\n%d checks, %d failed\n", tests_run, tests_failed);
 	return tests_failed != 0;
 }

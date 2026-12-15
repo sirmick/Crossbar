@@ -100,8 +100,8 @@ OM_T_SCHEMA := $(wildcard om_schema/*.py) om_schema/registry.txt
 $(BUILDDIR)/om_t/om_gen.c $(BUILDDIR)/om_t/om_gen.h $(BUILDDIR)/om_t/help.bin &: $(OM_SCHEMA) $(SCHED_OM) $(OM_T_SCHEMA) $(SRCROOT)/tools/om_gen.py | $(BUILDDIR)
 	python3 $(SRCROOT)/tools/om_gen.py -s $(SRCROOT)/schema -s $(SCHED_T)/om -s om_schema --no-sector -o $(BUILDDIR)/om_t \
 		--help-blob $(BUILDDIR)/om_t/help.bin --help-room 8192 > /dev/null
-$(BUILDDIR)/test_om $(BUILDDIR)/nohelp/test_om: CFLAGS := $(subst -I$(BUILDDIR)/om,-I$(BUILDDIR)/om_t,$(CFLAGS)) -DLAYOUT_COMPACT
-OM_T_SRCS = $(SRCROOT)/uip/uip.c $(SRCROOT)/udp_apps.c $(SRCROOT)/dhcp.c $(SRCROOT)/timer.c \
+$(BUILDDIR)/test_om $(BUILDDIR)/nohelp/test_om: CFLAGS := $(subst -I$(BUILDDIR)/om,-I$(BUILDDIR)/om_t,$(CFLAGS)) -DLAYOUT_COMPACT -Iom_flash
+OM_T_SRCS = $(SRCROOT)/flash_job.c $(SRCROOT)/uip/uip.c $(SRCROOT)/udp_apps.c $(SRCROOT)/dhcp.c $(SRCROOT)/timer.c \
 	$(SRCROOT)/agent.c test_om.c support.c flash_dev.c crc16_host.c $(SRCROOT)/machine.c $(SRCROOT)/cmd_editor.c $(SRCROOT)/om/om.c $(SRCROOT)/om/om_vlan.c $(SRCROOT)/om/om_lag.c $(SRCROOT)/om/om_stp.c $(BUILDDIR)/om_t/om_gen.c
 $(BUILDDIR)/test_om: $(OM_T_SRCS) $(BUILDDIR)/om_t/help.bin | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(OM_T_SRCS) -o $@ $(LDFLAGS)

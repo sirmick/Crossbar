@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 44
+revision = 53
 legend = "M1 • Adopt Elder’s KeepLink from its local CLI and maintain a registered heartbeat. C11 controller + cooperative OM firmware."
 
 [[node]]
@@ -68,9 +68,9 @@ legend = "M1 • Adopt Elder’s KeepLink from its local CLI and maintain a regi
   title = "First-adoption config snapshot and ownership isolation"
   parent = "M2"
   needs = ["M2I"]
-  body = "Non-secret capture without overwriting local edits, separate ownership persistence and recovery. Gate M3 writes."
-  state = "todo"
-  revision = 8
+  body = "controller/M2C.md. Initial non-secret import and local ownership protections. Preserve RC1 startup as a local baseline, no remote writes."
+  state = "active"
+  revision = 45
 
 [[node]]
   id = "M2D"
@@ -104,3 +104,28 @@ legend = "M1 • Adopt Elder’s KeepLink from its local CLI and maintain a regi
   body = "Reproducible rtlsim plus real daemon in isolated namespaces. Static and DHCP, negative cases and restarts. Keep M1 tests."
   state = "done"
   revision = 41
+
+[[node]]
+  id = "M2CF"
+  title = "Preserve local binding and credentials across ordinary config reload"
+  parent = "M2C"
+  body = "Protect owned baseline, explicit release and reset, no new sector reservations, host and SDCC tests."
+  state = "done"
+  revision = 53
+
+[[node]]
+  id = "M2CH"
+  title = "Atomic first import to private registry"
+  parent = "M2C"
+  body = "C11 libc CLI, safe publication, negative and race tests. Cross-build MIPS."
+  state = "active"
+  revision = 52
+
+[[node]]
+  id = "M2CT"
+  title = "Exercise import against a real simulated switch and registry"
+  parent = "M2C"
+  needs = ["M2CH", "M2CF"]
+  body = "Save, snapshot, retry, preserve user changes, prove ownership on reboot. Document workflow."
+  state = "todo"
+  revision = 45
