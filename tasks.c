@@ -528,3 +528,50 @@ STEP(ctrl, tick)
 	controller_tick();
 	return STEP_SLEEP(S_CTRL_TICK, 1000);
 }
+
+#ifdef CONFIG_RX_SIM
+/* rtlsim only. One synthetic offer per boot, independent of ctrl. */
+#include "config_rx.h"
+__xdata struct cfg_rx_offer sim_offer;
+__xdata uint8_t sim_payload[4096];
+volatile __xdata uint8_t sim_job;
+__xdata uint16_t sim_result;
+static __xdata uint16_t sim_pos;
+
+TASK(rxsim, fixed, once)
+STEP(rxsim, tick)
+{
+	if (sim_job == 1) {
+		if (!cfg_rx_begin(&sim_offer))
+			goto failed;
+		cfg_rx_in.mode = sim_offer.mode;
+		cfg_rx_in.number = sim_offer.mode == CFG_RX_TFTP;
+		sim_pos = 0;
+		sim_job = 2;
+	} else if (sim_job == 2) {
+		cfg_rx_in.length = sim_offer.length - sim_pos;
+		if (cfg_rx_in.length > 512)
+			cfg_rx_in.length = 512;
+		cfg_rx_in.data = sim_payload + sim_pos;
+		if (!cfg_rx_data())
+			goto failed;
+		sim_pos += cfg_rx_in.length;
+		cfg_rx_in.number++;
+		if (cfg_rx_in.length < 512 ||
+		    (sim_offer.mode == CFG_RX_ETH && sim_pos == sim_offer.length))
+			sim_job = 3;
+	} else if (sim_job == 3) {
+		sim_result = cfg_rx_step();
+		if (!sim_result)
+			goto failed;
+		if (sim_result >= 8) {
+			cfg_rx_cancel();
+			sim_job = 4;
+		}
+	}
+	return STEP_SLEEP(S_RXSIM_TICK, 5);
+failed:
+	sim_job = 5;
+	return STEP_SLEEP(S_RXSIM_TICK, SCHED_FOREVER);
+}
+#endif

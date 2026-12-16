@@ -87,3 +87,66 @@ transport buffers and scheduling code are excluded. Remaining space is
 fragmented. Measure callback latency, stack paint and worst-case scheduler
 load with concurrent liveness before enabling any caller. No runtime
 firmware, network, MIPS, hardware or deployment testing in this slice.
+
+## RX=sim timing follow-up
+
+Use an existing local ovs-rtlpg checkout with rtlsim built. Run from this
+repository root in Bash, with OVS set to that checkout. Select the compact
+application image directly. A preliminary boot-image comparison also ran
+the loader's automatic boot-count erase in simulated RAM on KeepLink,
+including in the idle control. The application-only runs below exclude the
+loader and check for zero scheduler flash jobs. No persistent flash backing,
+NIC, promotion or settings changes.
+
+```sh
+set -e
+for m in KEEPLINK_KP_9000_9XHPML_V1_2 SWGT024_V2_0_UNMANAGED; do
+    flags=(MACHINE="$m" LAYOUT=compact OM_DBG=0 OM_HELP=1 DIGEST=1 OM_STRICT=1
+           RX=sim GIT_VERSION=ccea2a8c SDCC_REV=8954637b)
+    make -j4 "${flags[@]}"
+    image=$(make -s "${flags[@]}" --eval='print-app: ; @echo $(BUILDDIR)/rtlplayground-$(FILENAME_EXTENSION).bin' print-app)
+    PYTHONPATH="$OVS/tests" python3 -B controller/sim_rx.py "$image" "$OVS/boards/${m,,}.json"
+done
+```
+
+[sim_rx.py](sim_rx.py) stages one dense public RC1 and its hashlib digest
+over the local simulator control socket. Each path and the equal-duration
+idle control use a fresh boot. A separate fixed rxsim task leaves ctrl
+unchanged. It handles one begin, block or cooperative validation call per
+wake, requesting 5 ms sleep (two scheduler ticks). No UART commands during
+the timed job. Total simulated wall time starts at the mailbox request
+and ends at successful validation and release. Receipt starts after begin.
+The hash interval ends at the first OM phase change. All times include
+scheduler delays. Public and merged lengths matched on factory fixtures.
+
+| Board and path | Bytes | Steps | Receipt ms | Hash to OM ms | Remaining OM ms | Total ms | ctrl ticks |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| KeepLink Ethernet | 3783 | 746 | 80.249 | 4819.673 | 2596.053 | 7501.921 | 7 |
+| KeepLink TFTP | 3783 | 746 | 80.249 | 4819.673 | 2596.053 | 7501.921 | 7 |
+| SWGT024 Ethernet | 3267 | 653 | 70.303 | 4179.616 | 2295.726 | 6553.468 | 6 |
+| SWGT024 TFTP | 3267 | 653 | 70.304 | 4179.615 | 2295.726 | 6553.468 | 6 |
+
+UART observations after equal elapsed time, idle → active. Both transports
+gave the same maxima. Paint and maxima cover the whole boot, including the
+measurement commands. Load samples cover the last reported second.
+
+| Board | rxsim peak µs | Pass peak µs | Stack left B | Load % |
+|---|---:|---:|---:|---:|
+| KeepLink | 49 → 4995 | 2617 → 5750 | 91 → 84 | 23 → 43 |
+| SWGT024 | 49 → 4866 | 2537 → 5621 | 89 → 84 | 23 → 42 |
+
+Before completion of the first OM step, rxsim peaked at 3047 and 3053 µs
+respectively. The largest steps occurred during strict work. Both boards
+had zero overruns and hardware timeouts. Ordinary unenrolled ctrl ran as
+often as in the idle control, peaking at 165 µs in all six runs.
+The simulation builds leave 688/683/730 and 664/712/675 bank bytes free,
+respectively, with 36067 XDATA bytes used and 130 bytes stack capacity.
+The extra task uses one fixed slot from the scheduler's pool.
+
+These fixtures leave 7.498 and 8.447 seconds of a 15 second budget.
+This is a measurement with all blocks immediately available. It excludes
+transfer latency, retries, enrolled heartbeat traffic, contention, loaded
+ports and hardware timing. The scheduler pass can already exceed a 5 ms
+tick. Measure those effects and maximum valid workloads before choosing a
+production cadence. The harness has no runtime deadline or production
+caller. The host script checks the elapsed budget after completion.
