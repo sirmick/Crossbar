@@ -3,7 +3,8 @@
 #include "publication.h"
 #include "../shared/l2_config.h"
 
-#ifdef SIM_L2_RAM
+#if defined(SIM_L2_RAM) || defined(SIM_ROUTED_RAM)
+#define SIM_RAM
 #include "apply.h"
 enum { SIM_APPLIED=10, SIM_CONFIRM=11 };
 #endif
@@ -21,8 +22,11 @@ struct delivery {
 	uint64_t expires, next_query, deadline;
 	struct publication snapshot;
 	struct tftp *service;
-#ifdef SIM_L2_RAM
+#ifdef SIM_RAM
 	struct apply trial;
+#ifdef SIM_ROUTED_RAM
+	bool transferred;
+#endif
 #endif
 };
 
@@ -37,7 +41,11 @@ union l2_reply {
 	struct rc_l2_get confirm;
 #endif
 };
-#ifdef SIM_L2_RAM
+#ifdef SIM_RAM
+#ifdef SIM_ROUTED_RAM
+void delivery_applied(struct delivery *d, int udp, const struct sockaddr_in *source,
+                      const void *payload);
+#endif
 bool delivery_arm(struct delivery *d);
 bool delivery_m1_reply(struct delivery *d, const struct rc_packet *p, bool throttled);
 void delivery_send_failed(struct delivery *d);
