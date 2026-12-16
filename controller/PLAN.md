@@ -1,12 +1,47 @@
 # RTLPG controller
 
-## Current decision • M3EU
+## Current checkpoint • M3EU, 2026-12-16 UTC
 
-Use the ordinary shared startup save after a confirmed trial. The existing
-interruption behavior is accepted. Verify offline reboot after a successful
-save and boot to embedded defaults on blank or invalid startup. This
-supersedes the extra persistence requirements in the historical entries
-below. See [M3E](M3E.md#persistence-decision). Simulation only.
+The [single-sector decision](M3E.md#persistence-decision) supersedes
+the earlier journal studies. Verified ec13c1aa from two clean builds,
+one per board. The opt-in `SAVE=sim` profiles call the existing FL_SAVE
+once after network confirmation. Records precede the RC1 header. The
+switch reports simulator job 12 only after readback and completion.
+The harness stops the daemon and resets the simulator. Firmware does
+not reboot automatically. The controller has no durable settlement proof
+from sending confirmation alone.
+
+Both boards passed all 18 network scenarios combined in fresh virtual
+namespaces. Six confirmed trials saved exactly once. Twelve failed trials
+rolled back without a save. Booting offline retained the hostname, full
+running and candidate settings and enrollment. There was no retry or
+second save in the 61-second observation. See the [Ethernet](l2_rx_test.md),
+[routed](routed-tests.md) and [offline boot](save_boot_test.md) commands.
+
+| Board | Transport | Saved bytes | Trial to verified outcome¹ | Bank free B1/B2/B3 | Peak scheduler pass |
+|---|---|---:|---:|---|---:|
+| KeepLink RTL8373, 2 MiB | Ethernet | 98 | 95.544 ms | 279/204/228 | 45.840 ms |
+| KeepLink RTL8373, 2 MiB | Routed | 96 | 78.003 ms | 7/73/65 | 46.043 ms |
+| SWGT024 RTL8372, 512 KiB | Ethernet | 98 | 85.384 ms | 182/266/219 | 30.849 ms |
+| SWGT024 RTL8372, 512 KiB | Routed | 96 | 88.002 ms | 63/38/0 | 31.064 ms |
+
+¹ From observed trial window (job 7) to verified completion, including
+network confirmation and polling. All six compact writer/reader builds
+passed cross-bank and RAM checks. All save-profile banks warn. KeepLink
+has less than 4 ms remaining to the 50 ms threshold in the longest sample.
+
+The power cut occurred in the ordinary writer during record programming.
+Both save profiles read the resulting sector and the erased, torn-header
+and bad-CRC fixtures. They booted unbound with embedded defaults and left
+the damaged sector untouched. Only the ordinary profile exercised explicit
+CLI recovery save. Losing saved settings, credentials and enrollment on an
+interrupted save remains an accepted risk.
+
+Scope remains one simulated hostname change per fresh fixture, separate
+Ethernet and routed images, help and debug disabled. General configuration
+Apply and physical qualification remain open. Recheck code placement and
+scheduler margin before extending the supported fields. No deployment.
+Elder stays on M1.
 
 ## M1 • One switch on Elder
 

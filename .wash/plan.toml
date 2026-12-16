@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 181
+revision = 184
 legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automatic retries"
 
 [[node]]
@@ -472,8 +472,8 @@ legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automati
   parent = "M3E"
   needs = ["M3EX", "M3EY"]
   body = "Owner accepted the existing single-sector power-loss behavior. No journal, counter, second saved configuration or new format. Explicit opt-in simulator profiles only. Exercise post-confirmation save and boot on both boards and transports, including factory fallback."
-  state = "todo"
-  revision = 163
+  state = "done"
+  revision = 184
 
 [[node]]
   id = "M3EUB"
