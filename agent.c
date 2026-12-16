@@ -217,10 +217,196 @@ static void packet(__xdata struct rc_packet *p)
 	waiting = 1;
 }
 
+#ifdef CONFIG_RX_ROUTED
+#include "config_rx.h"
+#include "shared/revision.h"
+#include "shared/tftp.h"
+#include "version.h"
+#include "sched.h"
+
+_Static_assert(sizeof(RX_MACHINE) <= RC_MACHINE_LEN && sizeof(VERSION_SW) <= RC_BUILD_LEN,
+               "M3D target too long");
+
+/* Only rtlsim writes request 1. No activation or automatic restart. */
+volatile __xdata uint8_t sim_job;
+__xdata uint16_t sim_result;
+__xdata struct uip_udp_conn * __xdata transfer;
+__xdata uint8_t rrq_sent;
+enum { IDLE, QUERY, OFFER, RRQ, FIRST, DATA, VALIDATE, DRAIN };
+static __xdata uint8_t phase, retries, ack_budget;
+/* 200 Hz modulo time. Both intervals are below the signed half range. */
+static __xdata uint16_t attempt, deadline, retry_at, listener;
+static __xdata uip_ipaddr_t local;
+static __xdata struct rc_query query;
+static __xdata struct cfg_rx_offer snapshot;
+static __code const uint8_t rrq[] = "\0\1" TFTP_NAME "\0octet";
+
+static uint8_t eligible(void)
+{
+	if (sim_job != 2 || !alive || !conn || changing() || !RUN.address[0] || !RUN.passkey[0] ||
+	    !(local[0] | local[1]) ||
+	    (dhcp_state.state != DHCP_OFF ? dhcp_state.conn->zero_src :
+	     cfg_run.mgmt.mode == E_MGMTMODE_DHCP) ||
+	    !uip_ipaddr_cmpx(local, uip_hostaddr) || !routed_ready() ||
+	    (int16_t)(sched_ticks() - deadline) >= 0)
+		return 0;
+	return 1;
+}
+
+static void revision(__xdata struct rc_revision *r)
+{
+	/* Match the complete zero-padded echo including MAC, controller ID,
+	 * sequence, all-zero key and both target fields. Current revision = 0. */
+	if (memcmp(r, &query, sizeof(query) - 8) ||
+	    !memcmp(r->offer.revision, query.revision, 8))
+		return;
+	listener = ((uint16_t)r->port[0] << 8) | r->port[1];
+	if (listener < 1024 || listener == RC_PORT || listener == RC_CLIENT_PORT)
+		return;
+	snapshot.mode = CFG_RX_TFTP;
+	snapshot.length = ((uint16_t)r->length[0] << 8) | r->length[1];
+	memcpy(snapshot.digest, r->digest, sizeof(snapshot.digest));
+	if (!cfg_rx_begin(&snapshot))
+		return;
+	cfg_rx_in.mode = CFG_RX_TFTP;
+	phase = RRQ;
+	retries = 2;
+	ack_budget = 45; /* nine blocks, each with up to four retransmits */
+}
+
+static void routed_udp(void)
+{
+	__xdata uint8_t *p = uip_appdata;
+	__xdata struct uip_udpip_hdr *h = (__xdata struct uip_udpip_hdr *)&uip_buf[UIP_LLH_LEN];
+	if (!phase || phase == DRAIN ||
+	    (uip_poll() && phase != QUERY && phase != RRQ) || !eligible())
+		return;
+	if (uip_poll()) {
+		if (uip_udp_conn == conn && phase == QUERY) {
+			memcpy(p, &query, sizeof(query));
+			__xdata struct rc_packet *q = &((__xdata struct rc_query *)p)->control.p;
+			q->kind = RC_QUERY;
+			memcpy(q->key, RUN.passkey, RC_KEY);
+			uip_udp_send(sizeof(query));
+			phase = OFFER;
+		} else if (uip_udp_conn == transfer && phase == RRQ) {
+			transfer->rport = HTONS(listener);
+			memcpyc(p, rrq, sizeof(rrq));
+			uip_udp_send(sizeof(rrq));
+			rrq_sent = 1;
+			retry_at = sched_ticks() + 200;
+			phase = FIRST;
+		}
+		return;
+	}
+	if (!uip_newdata() || !h->srcport || h->udplen != HTONS(uip_len + UIP_UDPH_LEN) ||
+	    !uip_ipaddr_cmpx(h->destipaddr, local))
+		return;
+	if (uip_udp_conn == conn) {
+		if (phase == OFFER && uip_len == sizeof(struct rc_revision))
+			revision((__xdata struct rc_revision *)p);
+		return;
+	}
+	/* uIP matches the server IP and, after DATA 1, the pinned TID.
+	 * cfg_rx permits only an identical last block during validation. */
+	if (phase < FIRST || !ack_budget || uip_len < 4 || uip_len > 4 + TFTP_BLOCK ||
+	    p[0] || p[1] != 3 || p[2])
+		return;
+	cfg_rx_in.number = p[3];
+	cfg_rx_in.length = uip_len - 4;
+	cfg_rx_in.data = p + 4;
+	if (!cfg_rx_data())
+		return;
+	transfer->rport = h->srcport;
+	if (cfg_rx_in.length < TFTP_BLOCK) {
+		/* Dally through the daemon's first one-second retransmit,
+		 * concurrently with validation. Repeats never extend time. */
+		if (phase != VALIDATE)
+			retry_at = sched_ticks() + 240;
+		phase = VALIDATE;
+	} else
+		phase = DATA;
+	ack_budget--;
+	p[1] = 4;
+	uip_udp_send(4);
+}
+
+void routed_tick(void) __banked
+{
+	static __xdata uint16_t result;
+	if (!phase) {
+		if (sim_job != 1)
+			return;
+		sim_job = 2;
+		sim_result = 0;
+		deadline = sched_ticks() + 15u * 200;
+		uip_ipaddr_copy(local, uip_hostaddr);
+		if (!eligible())
+			goto failed;
+		memset(&query, 0, sizeof(query));
+		memcpy(query.control.mac, uip_ethaddr.addr, 6);
+		memcpyc(query.control.p.magic, (const __code uint8_t *)"RTLC", 4);
+		query.control.p.version = RC_VERSION;
+		query.control.p.kind = RC_REVISION;
+		query.control.p.seq[0] = ++attempt >> 8;
+		query.control.p.seq[1] = attempt;
+		memcpy(query.control.p.reserved, RUN.peer, 6);
+		memcpyc(query.machine, (const __code uint8_t *)RX_MACHINE, sizeof(RX_MACHINE));
+		memcpyc(query.build, (const __code uint8_t *)VERSION_SW, sizeof(VERSION_SW));
+		phase = QUERY;
+		return;
+	}
+	if (phase == DRAIN || !eligible())
+		goto failed;
+	if (phase < RRQ)
+		return;
+	if (!transfer) {
+		transfer = uip_udp_new(&conn->ripaddr, 0);
+		if (!transfer)
+			goto failed;
+	}
+	if (phase == FIRST && retries && (int16_t)(sched_ticks() - retry_at) >= 0) {
+		retries--;
+		phase = RRQ;
+	}
+	result = cfg_rx_step();
+	if (!result)
+		goto failed;
+	if (result == 1 || (int16_t)(sched_ticks() - retry_at) < 0)
+		return;
+	if (phase != VALIDATE || !eligible())
+		goto failed;
+	sim_result = result;
+	goto release;
+failed:
+	sim_result = 0;
+release:
+	if (transfer) {
+		uip_udp_remove(transfer);
+		transfer = NULL;
+	}
+	if (phase != DRAIN) {
+		cfg_rx_cancel();
+		phase = DRAIN;
+	}
+	if (cfg_rx_step())
+		return;
+	phase = IDLE;
+	sim_job = sim_result ? 4 : 5;
+}
+#endif
+
 void controller_udp(void) __banked
 {
 	__xdata struct rc_datagram *d = uip_appdata;
 	__xdata struct uip_udpip_hdr *h = (__xdata struct uip_udpip_hdr *)&uip_buf[UIP_LLH_LEN];
+#ifdef CONFIG_RX_ROUTED
+	if (uip_udp_conn == transfer || (uip_udp_conn == conn &&
+	    ((uip_poll() && !queued) || (uip_newdata() && uip_len != sizeof(*d))))) {
+		routed_udp();
+		return;
+	}
+#endif
 	if (changing() || !conn || conn != uip_udp_conn)
 		return;
 	/* A fallback address remains usable for local recovery. Check at

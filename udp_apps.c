@@ -5,7 +5,11 @@
 
 void udp_callbacks(void)
 {
-	if (uip_udp_conn->lport == HTONS(RC_CLIENT_PORT)) {
+	if (
+#ifdef CONFIG_RX_ROUTED
+	    uip_udp_conn == transfer ||
+#endif
+	    uip_udp_conn->lport == HTONS(RC_CLIENT_PORT)) {
 		controller_udp();
 		return;
 	}

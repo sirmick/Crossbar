@@ -1802,6 +1802,18 @@ static uint8_t om_busy(void)		/* the cfg job is walking, or a copy is queued */
 	return 0;
 }
 
+#ifdef CONFIG_RX_ROUTED
+/* The strict walker owns OM while om_phase is set. Before that point
+ * reject concurrent transactions and leave any local candidate intact. */
+uint8_t routed_ready(void) __banked
+{
+	if (om_booting || om_pend || x_n || om_apply_st == E_CFGAPPLY_CONFIRM ||
+	    om_apply_st == E_CFGAPPLY_FAILED || (!om_phase && cli_job))
+		return 0;
+	return 1;
+}
+#endif
+
 #ifdef CONFIG_RX_SIM
 uint8_t om_trial_begin(void) __banked
 {
