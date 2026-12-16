@@ -13,7 +13,7 @@ python3 -B -W ignore::ResourceWarning test_admission.py -v
 python3 -B -W ignore::ResourceWarning test_journal.py -v
 ```
 
-Six admission tests and six existing journal tests passed. Admission
+Eight admission tests and six existing journal tests passed. Admission
 samples byte-prefix cuts in each write and cuts again during recovery,
 including inside a digest during cleanup. It checks the entire padded
 startup for local and confirmed managed edits, release and reset. It also
@@ -60,6 +60,23 @@ The 4063 B body includes the RC1 header and FF padding. SHA-256 covers
 the body. The final zero byte follows verified preparation. A cut after
 the byte lands can select the new startup even before acknowledgement.
 Only verified cleanup completes the save. A lost result remains uncertain.
+
+For an uncommitted prefix write followed by prefix erases, every byte
+between the first and last non-FF byte survived programming. Check all
+magic bytes in that interval, including interior FF. A surviving length
+high byte bounds the possible record end even if the low byte was erased.
+Reject lengths outside the packed body, lengths too short for mandatory
+keyed resets and non-FF padding beyond every possible end. When both
+length bytes survive and programming demonstrably reached the declared
+end, restore only the known magic in RAM and check CRC, canonical encoding
+and any visible digest prefix. The tests cover each cut through the new
+fixture and each header erase prefix, including cuts before the digest.
+
+These are necessary checks. They do not search for a valid completion
+of partial records or infer erased variable bytes. Trailing FF alone
+cannot prove programming reached the end. If cleanup erased the length,
+fragment contents may be unverifiable. Only trusted lifecycle evidence
+permits discarding such fragments with a verified home.
 
 The distinction between interrupted discard and foreign residue depends
 on history. A second erase can remove the whole header and leave only

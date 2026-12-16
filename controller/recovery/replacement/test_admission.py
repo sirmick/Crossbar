@@ -85,6 +85,39 @@ class Admission(unittest.TestCase):
             flash = {HOME: BLANK, proof.scratch: packed(new)[:-1] + b'\xff'}
             self.refused(flash, recover(schema, proof, flash))
 
+    def test_impossible_preparations(self):
+        for schema, proof, journal, (old, new, _, _) in self.cases:
+            flash = initial(journal, old)
+            bad_crc = new[:6] + bytes([new[6] ^ 1]) + new[7:]
+            # Repeating a valid record stream has valid CRC but is noncanonical.
+            records = new[codec.HDR:] * 2
+            duplicate = (codec.MAGIC + len(records).to_bytes(2, "little")
+                         + codec.crc16(records).to_bytes(2, "little") + records)
+            digest = packed(new)[LIMIT]
+            for data in (bytes.fromhex("ff 52 ff ff 58"),
+                         bytes.fromhex("00 52 43 31 ff ff 58 58"),
+                         bytes.fromhex("ff ff 43 ff 01"),
+                         bytes.fromhex("00 52 43 31 d8 0f"),
+                         bytes.fromhex("ff ff ff ff ff 10"),
+                         bytes.fromhex("00 52 43 31 01 00"),
+                         new + b'X', BLANK[:5] + new[5:6] + BLANK[:300] + b'X',
+                         bad_crc, BLANK[:4] + bad_crc[4:], duplicate,
+                         BLANK[:2] + packed(new)[2:LIMIT] + bytes([digest ^ 0x80, 0])):
+                flash[proof.scratch] = data.ljust(SECTOR, b'\xff')
+                self.refused(flash, recover(schema, proof, flash))
+
+    def test_preparation_boundaries(self):
+        for schema, proof, journal, (old, new, _, _) in self.cases:
+            flash = initial(journal, old)
+            data = packed(new)
+            for end in (*range(1, len(new) + 1), LIMIT, LIMIT + 1, SECTOR - 1):
+                for start in range(min(end, codec.HDR + 1)):
+                    raw = BLANK[:start] + data[start:end] + BLANK[end:]
+                    flash[proof.scratch] = raw
+                    action, startup = classify(schema, proof, flash)
+                    self.assertEqual(action, "clean" if raw == BLANK else "discard")
+                    self.assertTrue(startup == flash[HOME])
+
     def test_ownership_and_serialization(self):
         for schema, proof, journal, (old, new, released, factory) in self.cases:
             flash = initial(journal, new)

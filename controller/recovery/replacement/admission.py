@@ -62,18 +62,32 @@ def decode(schema, data, padded=False):
     return lines
 
 
-def preparation(raw):
-    # Only byte-prefix cuts. Before the digest even the RC1 may be incomplete.
-    body, digest = raw[:LIMIT], raw[LIMIT:-1]
-    # A recut during discard may erase any prefix of an incomplete prepare.
-    erased = SECTOR - len(raw.lstrip(b'\xff'))
-    if erased:
-        return codec.MAGIC[erased:].startswith(raw[erased:4].rstrip(b'\xff'))
-    if digest == BLANK[:32]:
-        prefix = body.rstrip(b'\xff')[:4]
-        return codec.MAGIC.startswith(prefix)
-    n = len(digest.rstrip(b'\xff'))
-    return body.startswith(codec.MAGIC) and sha256(body).digest().startswith(digest[:n])
+def preparation(schema, raw):
+    # A prefix program followed by prefix erases leaves one interval.
+    # Interior FF bytes were programmed too, even inside the magic or length.
+    start = SECTOR - len(raw.lstrip(b'\xff'))
+    end = len(raw.rstrip(b'\xff'))
+    if raw[start:min(end, 4)] != codec.MAGIC[start:end]:
+        return False
+    if end < 6 or start > 5:
+        return True  # no surviving length bound beyond the sector limit
+
+    # A surviving high byte bounds the length even if cleanup erased the low byte.
+    high = raw[5] << 8
+    low, upper = (0, 255) if start == 5 else (raw[4], raw[4])
+    size = codec.HDR + high + low
+    maximum = codec.HDR + high + upper
+    # Config.records emits at least one reset record per keyed object.
+    minimum = codec.HDR + sum(4 for o in schema.objs if o.levels and o.levels[0][0] == "KEY")
+    if size > LIMIT or maximum < minimum or raw[maximum:LIMIT].strip(b'\xff'):
+        return False
+    if start == 5 or end < size:
+        return True  # missing length byte or possibly incomplete record
+
+    # Only fixed magic could have been erased. Reconstruct it for validation.
+    body = codec.MAGIC + raw[4:LIMIT]
+    decode(schema, body + BLANK[:TAG], padded=True)
+    return sha256(body).digest().startswith(raw[LIMIT:end])
 
 
 def classify(schema, proof, flash):
@@ -95,9 +109,7 @@ def classify(schema, proof, flash):
         return ("retire" if pending == home else "replay"), pending
 
     decode(schema, home, padded=True)
-    if raw[-1] == 255 and preparation(raw):
-        if raw[0] == 0 and raw[LIMIT:-1] != BLANK[:32]:
-            decode(schema, raw[:LIMIT] + BLANK[:TAG], padded=True)
+    if raw[-1] == 255 and preparation(schema, raw):
         return "discard", home
     # Interrupted retirement must match a prefix erase of the verified home copy.
     body = home[:LIMIT]
