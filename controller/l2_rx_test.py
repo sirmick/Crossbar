@@ -1,0 +1,334 @@
+"""M3EL. Run one compact RX=l2 application under sudo -n unshare --net."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import select
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+from routed_test import ACK, CTRL_MAC, HEARTBEAT, HERE, REGISTER, WIRE, check, ip, process
+from routed_rx_test import BOARDS, NAME, PHY
+
+TYPE = b"\x88\xb5"
+QUERY, REVISION, GET, DATA = range(6, 10)
+FORWARD = Path("/proc/sys/net/ipv4/ip_forward")
+IPV6 = Path("/proc/sys/net/ipv6/conf")
+
+
+def isolated():
+    links = json.loads(subprocess.check_output(["ip", "-j", "addr"]))
+    check({link["ifname"] for link in links} == {"lo", "tap0", "br0", "uplink", "ctrl0"}
+          and not any(link["addr_info"] for link in links), "unexpected interface or IP")
+    check(FORWARD.read_text().strip() == "0" and
+          (not IPV6.exists() or (IPV6 / "all/forwarding").read_text().strip() == "0"),
+          "forwarding enabled")
+
+
+def bridge(tap):
+    FORWARD.write_text("0\n")
+    if IPV6.exists():
+        (IPV6 / "all/forwarding").write_text("0\n")
+        (IPV6 / "default/disable_ipv6").write_text("1\n")
+    fcntl.ioctl(tap, 0x400454ca, struct.pack("16sH", b"tap0", 0x1002))
+    ip("link", "add", "br0", "type", "bridge")
+    ip("link", "add", "uplink", "type", "veth", "peer", "name", "ctrl0")
+    for name in ("tap0", "uplink"):
+        ip("link", "set", name, "master", "br0", "up")
+    ip("link", "set", "br0", "up")
+    ip("link", "set", "ctrl0", "address", CTRL_MAC.hex(":"), "up")
+    isolated()
+
+
+def fixture(bins, device, machine, image, size):
+    source = device / "config.om"
+    lines = ["set mgmt.ip 192.168.10.247", "set mgmt.gateway 192.168.10.1",
+             "set mgmt.netmask 255.255.255.0"]
+
+    def compile_config():
+        source.write_text("\n".join(lines) + "\n")
+        ref = device / "reference"
+        subprocess.run([bins / "rtlpg-compile", machine, source, ref], check=True, timeout=5)
+        return ref.read_bytes()
+
+    base = compile_config()
+    check(image.read_bytes()[0x39000:0x39000 + len(base)] == base, "unexpected factory RC1")
+    lines.append("set sys.hostname " + NAME)
+    if size > 512:
+        for vlan in range(2, 36):
+            name = "x" if vlan == 35 and size == 1024 else "x" * 15
+            lines.extend(f"set vlan.{vlan}.{value}"
+                         for value in ("members all", "tagged all", "name " + name))
+    data = compile_config()
+    check(len(data) == size, "unexpected fixture length")
+    return data
+
+
+class Transfer:
+    """Check both directions against the publication, including every reserved byte."""
+
+    def __init__(self, device, mac, machine, build, revision, data, case):
+        self.key = (device / "passkey").read_bytes()
+        self.mac = mac
+        self.target = struct.pack("!32s32s", machine.encode(), build.encode())
+        self.revision = revision
+        self.data = data
+        self.case = case
+        self.seq = None
+        self.offered = False
+        self.pending = False
+        self.block = 0
+        self.gets = []
+
+    def relay(self, frame, outbound):
+        dst, src = (CTRL_MAC, self.mac) if outbound else (self.mac, CTRL_MAC)
+        check(frame[:12] == dst + src and len(frame) >= 66, "bad Ethernet endpoints or size")
+        payload = frame[14:]
+        _, _, _, kind, seq, _, _ = WIRE.unpack_from(payload)
+        if self.seq is None:
+            check(kind == QUERY, "expected initial query")
+            self.seq = seq
+        key = self.key if kind == QUERY else bytes(32)
+        header = WIRE.pack(self.mac, b"RTLC", 1, kind, self.seq, key, bytes(6))
+        check(payload.startswith(header) and outbound == (kind in (QUERY, GET)),
+              "bad control header or direction")
+        tail = payload[WIRE.size:]
+        if kind == QUERY:
+            check(not self.pending and tail == self.target + bytes(8), "unexpected query")
+            self.pending = True
+        elif kind == REVISION:
+            check(self.case != "wrong-build" and self.pending and not self.offered and
+                  tail == self.target + struct.pack("!QHH", self.revision, len(self.data), 0)
+                  + hashlib.sha256(self.data).digest(), "unexpected revision")
+            self.offered = True
+            self.pending = False
+        else:
+            offset = 512 * self.block
+            block = struct.pack("!QB", self.revision, self.block)
+            check(self.offered and offset < len(self.data), "extra or premature block")
+            if kind == GET:
+                check(not self.pending and tail == block, "unexpected GET")
+                self.gets.append(self.block)
+                self.pending = True
+            else:
+                chunk = self.data[offset:offset + 512]
+                check(kind == DATA and self.pending and
+                      tail == block + struct.pack("!H", len(chunk)) + chunk, "unexpected DATA")
+                self.pending = False
+                if self.case == "drop" and len(self.gets) == 1:
+                    return None
+                if self.case == "wrong-peer":
+                    return frame[:6] + bytes.fromhex("020000000099") + frame[12:]
+                self.block += 1
+        return frame
+
+
+def exercise(sim, tap, d, bins, machine, image):
+    sim.link(PHY, True)
+    sim.nic_capture()
+    transfer = None
+    original = None
+    checkin = None
+    acknowledged = None
+
+    def job():
+        return sim.peek("sim_job", 1)[0]
+
+    def relay(frame, outbound):
+        nonlocal checkin, acknowledged
+        if frame[12:14] != TYPE:
+            # Linux may emit IGMP when bringing up the bridge. Relay only RC_TYPE.
+            check(not outbound or frame[12:14] != b"\x08\x00", "unexpected switch IPv4")
+            return None
+        if len(frame) != 60:
+            check(transfer and job() == 2, "configuration outside requested job")
+            return transfer.relay(frame, outbound)
+        # Keep only the M1 kind and sequence. Never retain the credential.
+        magic, version, kind, seq = struct.unpack_from("!4sBBH", frame, 14)
+        check(magic == b"RTLC" and version == 1, "bad M1 header")
+        if outbound and kind in (REGISTER, HEARTBEAT):
+            checkin = kind, seq
+        elif not outbound and kind == ACK:
+            check(checkin and checkin[1] == seq, "unmatched M1 ACK")
+            acknowledged = checkin[0]
+            checkin = None
+        return frame
+
+    def pump(ms):
+        sim.run(ms)
+        if original is not None:
+            check(sim.peek("hostname", 24).split(b"\0", 1)[0] == original,
+                  "live hostname changed")
+        for _, port, frame in sim.nic_read():
+            if port == PHY:
+                packet = relay(frame, True)
+                if packet:
+                    os.write(tap, packet)
+        while select.select([tap], [], [], 0)[0]:
+            packet = relay(os.read(tap, 65536), False)
+            if packet:
+                try:
+                    taken = sim.nic_inject(PHY, packet)
+                except Exception:
+                    raise RuntimeError("simulator injection failed") from None
+                check(taken, "TAP frame dropped")
+
+    def cli(line=""):
+        if line:
+            sim.uart_write(line + "\r")
+        check(sim.run_until_uart(r"\n\*?> $", max_ms=30000) is not None, "CLI timeout")
+        pump(10)
+        reply = sim.uart_text()
+        check(not line or "\nok\n" in reply, "CLI command failed")
+        return reply
+
+    def field(key):
+        match = re.search(r"^" + re.escape(key) + r" (\S+)", cli("get " + key), re.M)
+        check(match, "missing " + key)
+        return match[1]
+
+    cli()
+    mac = sim.peek("board_mac", 6)
+    original = field("sys.hostname").encode()
+    build = field("state.sys.version")
+    check(build.endswith("-l2") and original != NAME.encode() and job() == 0,
+          "unexpected boot state")
+    device = d / "registry" / mac.hex()
+    status = d / "run" / mac.hex()
+    states = re.findall(r"^\s*(S_\w+),", (image.parent / "sched/sched_gen.h").read_text(), re.M)
+    flash = [i for i, name in enumerate(states) if name.startswith("S_FL_")]
+    check(flash, "missing flash counters")
+    base = sim.sym("sched_st_runs")[1]
+    size = sim.sym("cfg_cand")[1] - sim.sym("cfg_run")[1]
+    check(size > 0 and size == sim.sym("cfg_roll")[1] - sim.sym("cfg_cand")[1],
+          "unexpected OM layout")
+
+    def settings():
+        return sim.peek("cfg_run", size), sim.peek("cfg_cand", size)
+
+    def unchanged():
+        check(settings() == baseline, "running or candidate changed")
+        check(all(sim.peek(f"x:{base + 2*i}", 2) == bytes(2) for i in flash),
+              "unexpected flash job")
+
+    def heartbeat(expected=HEARTBEAT):
+        nonlocal acknowledged
+        acknowledged = None
+        before = int(field("state.controller.acks"))
+        for _ in range(450):
+            pump(100)
+            if status.exists() and f"checkins={before + 1}\n" in status.read_text():
+                pump(150)
+                check(acknowledged == expected, "wrong M1 check-in kind")
+                check(field("state.controller.status") == "online" and
+                      int(field("state.controller.acks")) == before + 1, "missing ACK")
+                return
+        raise AssertionError("missing daemon check-in")
+
+    args = [bins / "rtlpgd", "ctrl0", mac.hex(":"), d / "registry", d / "run", "--l2-config"]
+    with process(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as daemon:
+        check(select.select([daemon.stdout], [], [], 5)[0] and
+              daemon.stdout.readline().startswith(b"listening"), "daemon startup")
+        for _ in range(400):
+            pump(100)
+            if (device / "pending").exists():
+                break
+        pump(250)
+        check(field("state.controller.status") == "pending", "missing M1 offer")
+        cli("do controller.accept")
+        time.sleep(1.05)  # Clear rtlpgd's per-second M1 response limit.
+        cli("apply")  # Establish the local M1 binding in RAM only.
+        heartbeat(REGISTER)
+        check((device / "mode").read_bytes() == b"l2", "wrong enrollment mode")
+        baseline = settings()
+        unchanged()
+        print(machine, build, "M1 online", flush=True)
+
+        for revision, (case, length) in enumerate((
+                ("single", 52), ("wrong-build", 52), ("wrong-peer", 52),
+                ("multi", 1038), ("drop", 1024)), 1):
+            data = fixture(bins, device, machine, image, length)
+            version = "wrong-build" if case == "wrong-build" else build
+            subprocess.run([bins / "rtlpg-publish", "--l2", d / "registry", mac.hex(":"),
+                            machine, version, str(revision)], check=True, timeout=5)
+            heartbeat()
+            unchanged()
+            if revision == 1:
+                check(job() == 0, "automatic receipt")
+            transfer = Transfer(device, mac, machine, build, revision, data, case)
+            start = sim.time()[1]
+            sim.poke("sim_job", b"\x01")
+            busy = False
+            while sim.time()[1] - start < 15_100_000:
+                pump(20)
+                current = job()
+                busy |= current == 2
+                if current in (4, 5):
+                    break
+            elapsed = sim.time()[1] - start
+            merged = int.from_bytes(sim.peek("sim_result", 2), "little")
+            print(case, "job", current, "elapsed us", elapsed, "merged", merged,
+                  "GETs", transfer.gets, flush=True)
+            check(busy and transfer.seq is not None and elapsed <= 15_100_000,
+                  "missing busy/query or exceeded deadline")
+            if case.startswith("wrong"):
+                check(current == 5 and merged == 0, "expected failure")
+                if case == "wrong-peer":
+                    check(transfer.gets == [0, 0, 0] and not transfer.pending,
+                          "unexpected repeat count")
+            else:
+                blocks = (length + 511) // 512
+                expected = list(range(blocks))
+                if case == "drop":
+                    expected.insert(0, 0)
+                check(current == 4 and transfer.gets == expected and transfer.block == blocks, "incomplete transfer")
+                # M1 instance header, two field headers, MAC and passkey.
+                check(merged == length + 46 and sim.peek("om_input", length) == data,
+                      "wrong merged length or public bytes")
+            transfer = None
+            unchanged()
+        heartbeat()
+        unchanged()
+        print("stack left B", field("state.health.stack_headroom"),
+              "pass max us", field("state.sched.pass_max_us"),
+              "ctrl max us", field("state.sched.task.ctrl.max_us"))
+        check(field("state.health.hw_timeouts") == "0" and
+              sim.peek("sched_overruns", 2) == bytes(2), "timeout or overrun")
+        check(daemon.poll() is None, "daemon exited")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image", type=Path)
+    parser.add_argument("--bin-dir", type=Path, default=HERE / "build")
+    parser.add_argument("--ovs", type=Path, default=Path("/home/mick/src/ovs-rtlpg"))
+    args = parser.parse_args()
+    image = args.image
+    machine = next((m for m in BOARDS if image.name.endswith(
+        f"-{m}-compact-digest-1-strict-rx-l2.bin")), None)
+    check(machine and image.name.startswith("rtlplayground-v"), "expected RX=l2 application")
+    check(socket.if_nameindex() == [(1, "lo")] and
+          not os.path.samefile("/proc/self/ns/net", "/proc/1/ns/net"),
+          "run inside a fresh unshare --net namespace")
+    os.umask(0o077)
+    sys.path.insert(0, str(args.ovs / "tests"))
+    from rtlsim_ctl import Sim
+    board = args.ovs / "boards" / (machine.lower() + ".json")
+    with tempfile.TemporaryDirectory() as tmp, open("/dev/net/tun", "r+b", buffering=0) as tap:
+        bridge(tap)
+        with Sim(str(image), board=str(board), map=str(image.parent / "rtlplayground.map"),
+                 args=("--quiet",), stderr=subprocess.DEVNULL) as sim:
+            exercise(sim, tap.fileno(), Path(tmp), args.bin_dir, machine, image)
+        isolated()
+    print("PASS", machine)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 94
+revision = 101
 legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automatic retries"
 
 [[node]]
@@ -339,8 +339,8 @@ legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automati
   parent = "M3E"
   needs = ["M3EN"]
   body = "Reuse the measured receive boundary for native Ethernet block delivery. Check L2 across virtual bridge, no IP dependency, bounded repeats and wrong peer. No physical traffic."
-  state = "todo"
-  revision = 84
+  state = "done"
+  revision = 101
 
 [[node]]
   id = "M3EN"
@@ -361,3 +361,13 @@ legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automati
   body = "Wire one explicit Apply to eligible enrolled peers. Confirm only on fresh evidence over selected path. Exercise timeout, reconnect, failed undo and no automatic retry before considering save."
   state = "todo"
   revision = 84
+
+[[node]]
+  id = "M3EM"
+  title = "Fit compact receiver internal RAM and bank budgets"
+  template = "step"
+  parent = "M3E"
+  needs = ["M3EB", "M3EF"]
+  body = "Measure direct internal data and bits on both profiles against the existing KeepLink baseline. Try XDATA and compiler-friendly reuse without weakening gate limits. Rerun digest and board checks."
+  state = "active"
+  revision = 100
