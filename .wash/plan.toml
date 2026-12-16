@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 110
+revision = 120
 legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automatic retries"
 
 [[node]]
@@ -371,3 +371,13 @@ legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automati
   body = "Measure direct internal data and bits on both profiles against the existing KeepLink baseline. Try XDATA and compiler-friendly reuse without weakening gate limits. Rerun digest and board checks."
   state = "done"
   revision = 106
+
+[[node]]
+  id = "M3EY"
+  title = "Measure routed hostname trial feasibility"
+  template = "step"
+  parent = "M3E"
+  needs = ["M3EX", "M3EM"]
+  body = "Fit the same single volatile hostname trial on the M3D UDP/TFTP path. Measure both compact builds before deciding on any further feature tradeoffs. Preserve ordinary images and local recovery. Simulation only."
+  state = "done"
+  revision = 120

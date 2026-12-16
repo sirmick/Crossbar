@@ -117,3 +117,35 @@ warn. This is one revision per fresh isolated fixture. No general managed
 apply or production deployment. Next measure the equivalent routed RAM
 trial before deciding on features. Keep shared safe save separate and
 discuss storage before allocation. Elder remains on M1.
+
+## M3EY • Routed hostname trial, 2026-12-16 UTC
+
+Firmware 375ad800, controller 659cc3d8 and harness b9dd3bc5 passed ten
+[routed simulator cases](routed-tests.md) in separate network namespaces.
+The one-shot static UDP fixture used the actual TFTP transfer and the
+selected control path for confirmation. Both compact boards confirmed
+with immediate delivery and when the final ACK and APPLIED were queued.
+Lost and wrong-sequence confirmations each restored the prior settings.
+On reconnect the switch had already rolled back and consumed the new
+REGISTER ACK before the relay delivered the held confirmation.
+
+| Board | Dispatch to trial | Confirm | Lost or wrong sequence | Expiry rollback |
+|---|---:|---:|---:|---:|
+| KeepLink RTL8373 | 1.38 s | 0.10 s | 60.10 s | 48.80 s |
+| SWGT024 RTL8372 | 1.36 s | 0.12 s | 60.12 s | 48.82 s |
+
+Times after dispatch are relative to the observed trial start, in simulator
+time. Each case required a fresh heartbeat sent and acknowledged after
+settlement and the original trial window. Withholding subsequent heartbeats
+failed the strengthened KeepLink loss test. Both boards showed 79 bytes
+of unused stack, no observed flash jobs, timeouts or scheduler overruns.
+Native, sanitizer and QEMU MIPS controller fixtures passed. A duplicate
+ahead of the final ACK can still cause conservative rollback. The daemon
+processes one ready transfer packet before deciding the one-shot response.
+
+The separate Ethernet and routed simulator images each accept one
+hostname change in RAM. The test controller cannot infer durable success.
+There is no unified shipping profile or general configuration Apply.
+See [M3E](M3E.md) for the 6-byte minimum bank margin. Discuss the code
+budget and shared local save design before expanding. No persistence or
+hardware authorization. Elder stays on M1.

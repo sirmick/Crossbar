@@ -292,11 +292,15 @@ def main():
     machine = next((m for m in BOARDS if image.name.endswith(
         f"-{m}-compact-digest-1-strict-rx-routed.bin")), None)
     check(machine and image.name.startswith("rtlplayground-v"), "expected RX=routed application")
+    simulate(image, machine, args.ovs, exercise)
+
+
+def simulate(image, machine, ovs, run):
     os.umask(0o077)
     with network() as enter, tempfile.TemporaryDirectory() as tmp:
-        sys.path.insert(0, str(args.ovs / "tests"))
+        sys.path.insert(0, str(ovs / "tests"))
         from rtlsim_ctl import Sim
-        board = args.ovs / "boards" / (machine.lower() + ".json")
+        board = ovs / "boards" / (machine.lower() + ".json")
         with open("/dev/net/tun", "r+b", buffering=0) as tap:
             # Linux TUNSETIFF, IFF_TAP | IFF_NO_PI. Closing tap removes it.
             fcntl.ioctl(tap, 0x400454ca, struct.pack("16sH", b"tap0", 0x1002))
@@ -304,7 +308,7 @@ def main():
             ip("addr", "add", GW + "/24", "dev", "tap0")
             with Sim(str(image), board=str(board), map=str(image.parent / "rtlplayground.map"),
                      args=("--quiet",), stderr=subprocess.DEVNULL) as sim:
-                exercise(sim, tap.fileno(), Path(tmp), enter, machine, image)
+                run(sim, tap.fileno(), Path(tmp), enter, machine, image)
     print("PASS", machine)
 
 
