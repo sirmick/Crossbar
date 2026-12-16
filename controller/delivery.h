@@ -44,7 +44,7 @@ union l2_reply {
 #ifdef SIM_RAM
 #ifdef SIM_ROUTED_RAM
 void delivery_applied(struct delivery *d, int udp, const struct sockaddr_in *source,
-                      const void *payload);
+                      const void *payload, bool transfer_ready);
 #endif
 bool delivery_arm(struct delivery *d);
 bool delivery_m1_reply(struct delivery *d, const struct rc_packet *p, bool throttled);

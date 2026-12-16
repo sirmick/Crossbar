@@ -346,7 +346,7 @@ int main(int argc,char **argv)
 			    memcmp(peer,datagram->mac,6) || !suitable(argv[1],source.sin_addr)) continue;
 #ifdef SIM_ROUTED_RAM
 			if (n==sizeof(struct rc_l2_get)) {
-				delivery_applied(&delivery,udp,&source,&query);
+				delivery_applied(&delivery,udp,&source,&query,poller[3].revents & POLLIN);
 				continue;
 			}
 #endif

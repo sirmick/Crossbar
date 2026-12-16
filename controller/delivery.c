@@ -235,11 +235,15 @@ static bool pending(struct delivery *d)
 
 #ifdef SIM_ROUTED_RAM
 void delivery_applied(struct delivery *d, int udp, const struct sockaddr_in *source,
-                      const void *payload)
+                      const void *payload, bool transfer_ready)
 {
-	if (!d->transferred || source->sin_addr.s_addr!=d->peer.s_addr ||
+	if (source->sin_addr.s_addr!=d->peer.s_addr ||
 	    source->sin_port!=htons(RC_CLIENT_PORT) ||
-	    memcmp(payload,&d->expected,sizeof d->expected) || !pending(d) ||
+	    memcmp(payload,&d->expected,sizeof d->expected)) return;
+	/* APPLIED is sent once. Consume at most one transfer datagram already
+	 * ready at this poll, then decide immediately even if the ACK is absent. */
+	if (transfer_ready && d->service) delivery_step(d);
+	if (!d->transferred || !pending(d) ||
 	    !apply_response(&d->trial,d->expected.control.p.seq[1],APPLY_IP,milliseconds()))
 		return;
 	struct rc_l2_get reply=d->expected;

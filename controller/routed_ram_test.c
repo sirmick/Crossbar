@@ -68,7 +68,7 @@ ssize_t __wrap_sendto(int fd, const void *buf, size_t n, int flags,
 	return n;
 }
 
-static void feed(struct delivery *d, int slot, const void *data, size_t size)
+static void queue_packet(struct delivery *d, int slot, const void *data, size_t size)
 {
 	struct pollfd fds[2];
 	delivery_prepare(d,fds);
@@ -76,6 +76,11 @@ static void feed(struct delivery *d, int slot, const void *data, size_t size)
 	assert(input>=0);
 	packet=data;
 	length=size;
+}
+
+static void feed(struct delivery *d, int slot, const void *data, size_t size)
+{
+	queue_packet(d,slot,data,size);
 	delivery_step(d);
 	assert(input==-1);
 }
@@ -129,7 +134,7 @@ int main(void)
 	struct rc_l2_get applied={.control=q.control,.revision={[7]=1}};
 	memset(applied.control.p.key,0,RC_KEY);
 	applied.control.p.kind=SIM_APPLIED;
-#define REPORT() delivery_applied(&d,-1,&source,&applied)
+#define REPORT() delivery_applied(&d,-1,&source,&applied,false)
 	static const char rrq[]="\0\1config.bin\0octet";
 	enum { CANCEL, EXHAUST, UNSENT, SUCCESS };
 	for (int scenario=CANCEL;scenario<=SUCCESS;scenario++) {
@@ -172,7 +177,7 @@ int main(void)
 	for (size_t i=0;i<sizeof applied;i++) {
 		struct rc_l2_get bad=applied;
 		((uint8_t *)&bad)[i]^=1;
-		delivery_applied(&d,-1,&source,&bad);
+		delivery_applied(&d,-1,&source,&bad,false);
 	}
 	source.sin_port++;
 	REPORT();
@@ -214,13 +219,44 @@ int main(void)
 	applied.control.p.kind=SIM_CONFIRM;
 	assert(confirms==1 && !memcmp(&confirmed,&applied,sizeof applied));
 	assert(d.trial.status==APPLY_CONFIRMING && !d.trial.confirmed.revision);
-	d=ready;
 	applied.control.p.kind=SIM_APPLIED;
+	/* Two sockets may wake together. Only a current final ACK can qualify
+	 * this very APPLIED. A later ACK must never revive an early report. */
+	enum { EARLY, ERROR_PACKET, OFFER_EXPIRED, TRIAL_EXPIRED, RECONNECT, FINAL_ACK };
+	for (int scenario=EARLY;scenario<=FINAL_ACK;scenario++) {
+		d=armed;
+		delivery_query(&d,-1,&source,&q);
+		feed(&d,0,rrq,sizeof rrq);
+		feed(&d,1,"\0\4\0\1",4);
+		if (scenario==ERROR_PACKET) queue_packet(&d,1,"\0\5\0\1",5);
+		else queue_packet(&d,1,"\0\4\0\2",4);
+		if (scenario==OFFER_EXPIRED) d.deadline=1;
+		if (scenario==TRIAL_EXPIRED) d.trial.deadline_ms=1;
+		if (scenario==RECONNECT) {
+			assert(!delivery_m1_reply(&d,&reg,true));
+			assert(d.trial.status==APPLY_UNCERTAIN);
+		}
+		delivery_applied(&d,-1,&source,&applied,scenario!=EARLY);
+		if (scenario==EARLY) {
+			assert(input>=0 && !d.transferred);
+			delivery_step(&d);
+			assert(d.transferred && d.trial.status==APPLY_PENDING);
+		} else if (scenario==FINAL_ACK) {
+			assert(input==-1 && d.transferred && d.trial.status==APPLY_CONFIRMING);
+			REPORT();
+		} else {
+			assert(!d.transferred);
+			assert((input==-1)==(scenario==ERROR_PACKET));
+			input=-1; /* Invalidation closed the socket without reading. */
+		}
+		assert(!d.service && confirms==(scenario==FINAL_ACK ? 2u : 1u));
+	}
+	d=ready;
 	assert(publication_pack(&file,d.mac,d.key,0,2,(char *)q.machine,
 	                        (char *)q.build,bytes,sizeof bytes)==n);
 	put(dir,PUBLISHED,&file,n);
 	REPORT();
-	assert(confirms==1 && d.trial.status==APPLY_UNCERTAIN);
+	assert(confirms==2 && d.trial.status==APPLY_UNCERTAIN);
 	assert(!unlinkat(dir,PUBLISHED,0) && !unlinkat(dir,"mode",0) &&
 	       !unlinkat(dir,"passkey",0) && !close(dir));
 	assert(!unlinkat(root,"device",AT_REMOVEDIR) && !close(root) && !rmdir(path));
