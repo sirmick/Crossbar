@@ -209,6 +209,8 @@ def exercise(sim, tap, d, bins, machine, image, ram_case):
         magic, version, kind, seq = struct.unpack_from("!4sBBH", frame, 14)
         check(magic == b"RTLC" and version == 1, "bad M1 header")
         if outbound and kind in (REGISTER, HEARTBEAT):
+            if ram_case == "reconnect" and transfer and kind == REGISTER:
+                time.sleep(1.05)  # Clear the daemon ACK throttle without advancing rtlsim.
             checkin = kind, seq
         elif not outbound and kind == ACK:
             check(checkin and checkin[1] == seq, "unmatched M1 ACK")
@@ -305,6 +307,7 @@ def exercise(sim, tap, d, bins, machine, image, ram_case):
             current = job()
             check(current != 9, "held CONFIRM accepted after reconnect")
             check(current in (7, 10), "unexpected outcome during ACK loss")
+            check(rollback is None or current == 10, "trial restarted after rollback")
             if current == 10 and rollback is None:
                 rollback = now - applied
                 unchanged()

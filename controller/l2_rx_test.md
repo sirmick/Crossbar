@@ -137,3 +137,29 @@ include 100 ms polling after CONFIRM. Both boards reported 79 B stack
 headroom, no scheduler overruns, no hardware timeouts and no observed
 flash jobs. Peak scheduler pass times were 3741 and 3864 µs respectively,
 with a peak controller task time of 221 µs on both.
+
+### Reconnect regression
+
+The relay pauses rtlsim for 1.05 host seconds before forwarding the
+new REGISTER to clear the daemon's ACK rate limit. Times below are
+simulated, sampled every 100 ms during reconnect. Both original images
+(f7b088b5 with 4e04077e) remained at job 7 until the held CONFIRM was
+released at 49.90 s, then incorrectly entered job 9.
+
+With 55f78d00 and native host 57f4eb2d, the switch rolled back at M1
+expiry. Job 10 remained stable through 61 s from observed job 7.
+The gap measures time from the last delivered heartbeat ACK to the
+REGISTER ACK. Rollback and release times are relative to job 7.
+
+| Compact board | ACK gap | Rollback | CONFIRM release |
+| --- | ---: | ---: | ---: |
+| KeepLink RTL8373 | 75.44 s | 49.60 s | 49.90 s |
+| SWGT024 RTL8372 | 75.38 s | 49.70 s | 49.90 s |
+
+This exercises the switch's response to a delayed CONFIRM already
+issued by the daemon. It does not delay APPLIED at the controller.
+
+All eight fixed-build cases passed. Normal confirmation included
+post-start heartbeat progress on both boards. Lost and wrong-sequence
+confirmations rolled back at 60.12 s. No flash jobs, hardware timeouts
+or scheduler overruns were observed.
