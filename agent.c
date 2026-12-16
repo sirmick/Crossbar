@@ -254,6 +254,7 @@ enum { IDLE, OFFER, GET, DATA, VALIDATE, DRAIN };
 enum { COMPARE_HOST = DRAIN + 1, APPLYING_HOST, WAIT_CONFIRM, FINISHED };
 enum { L2_APPLIED = 10, L2_CONFIRM = 11 };
 static __xdata uint8_t outcome;
+__xdata uint8_t om_trial_lost;
 #endif
 static __xdata struct rc_l2_get expected;
 static __xdata uint8_t l2_peer[6];
@@ -270,6 +271,10 @@ static __code const uint8_t rrq[] = "\0\1" TFTP_NAME "\0octet";
 
 static uint8_t eligible(void)
 {
+#ifdef CONFIG_RX_L2RAM
+	if (om_trial_lost)
+		return 0;
+#endif
 	if (sim_job != 2 || !alive || changing() || !RUN.passkey[0] ||
 #ifdef CONFIG_RX_L2
 	    conn || RUN.address[0] || memcmp(l2_peer, RUN.peer, 6) ||
@@ -353,7 +358,7 @@ static void l2_receive(__xdata uint8_t *payload, uint16_t len)
 {
 	__xdata struct rc_l2_data *d = (__xdata struct rc_l2_data *)payload;
 #ifdef CONFIG_RX_L2RAM
-	if (phase == WAIT_CONFIRM && len == sizeof(expected) &&
+	if (phase == WAIT_CONFIRM && !om_trial_lost && len == sizeof(expected) &&
 	    !memcmp(payload, &expected, sizeof(expected)) &&
 	    om_apply_st == E_CFGAPPLY_CONFIRM && !om_confirmed && alive &&
 	    !memcmp(l2_peer, RUN.peer, 6) && (int16_t)(sched_ticks() - om_deadline) < 0) {
@@ -461,7 +466,7 @@ void receipt_tick(void) __banked
 			}
 		} else if (om_apply_st == E_CFGAPPLY_CONFIRM) {
 			sim_job = 7;
-			if (phase == APPLYING_HOST && alive &&
+			if (phase == APPLYING_HOST && !om_trial_lost && alive &&
 			    (int16_t)(sched_ticks() - om_deadline) < 0) {
 				expected.block = 0;
 				expected.control.p.kind = L2_CONFIRM;
@@ -646,8 +651,20 @@ void controller_udp(void) __banked
 void controller_tick(void) __banked
 {
 	__xdata uint8_t *eth = ctl_buf + RTL_FRAME_DESC_SIZE;
-	if (alive)
+	if (alive) {
 		alive--;
+#ifdef CONFIG_RX_L2RAM
+		/* Latch the edge here, before a REGISTER ACK can restore alive.
+		 * The fixture permits just one attempt per boot. */
+		if (!alive && om_trial == TRIAL_ACTIVE) {
+			om_trial_lost = 1;
+			if (om_apply_st == E_CFGAPPLY_CONFIRM) {
+				om_confirmed = 0;
+				om_job_wake();
+			}
+		}
+#endif
+	}
 	if (changing())
 		return;
 	if (ttl) {
