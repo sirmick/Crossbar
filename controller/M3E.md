@@ -145,3 +145,37 @@ Small changes to generated strings or object sizes can change placement.
 The .mem stack capacity is a link measurement. Use simulator stack paint
 to assess the actual workload. These counts cover a one-shot hostname
 fixture with no persistence. They do not establish room for general Apply.
+
+## M3EZ • Measured savings before feature changes
+
+Measurement baseline e3344ea4, with the same compact trial features,
+version string and unchanged resource limits. Only evidence is included
+here. Prototype commits remain on local controller/m3e-size-* branches.
+
+| Experiment | Commit | Routed bytes saved | L2 bytes saved |
+|---|---|---:|---:|
+| [Bank balancing](../doc/sched/evidence/m3ez-packing.md) | 27c4de7d | 0 | 0 |
+| [Direct receiver and digest calls](../doc/sched/evidence/m3ez-packing.md) | f2012c8c | 88 | 88 |
+| [Five per-object SDCC settings](../doc/sched/evidence/m3ez-flags.md) | 7b435a69 | 85 | 85 |
+| [Receiver and trial source changes](../doc/sched/evidence/m3ez-rxsize.md) | 24567b16 | 38 | 22 |
+| [Separate configuration field IDs](../doc/sched/evidence/m3ez-constsize.md) | 712a4e2c | 126 | 126 |
+| [Combined full links](../doc/sched/evidence/m3ez-packing.md#combination-check) | recipe at 86ea5d68 | 339 | 323 |
+
+| Board | Routed free before → after | L2 free before → after |
+|---|---:|---:|
+| KeepLink RTL8373 | 152 → 491 B | 729 → 1052 B |
+| SWGT024 RTL8372 | 108 → 447 B | 685 → 1008 B |
+
+The combination passed the existing resource and bank checks, kept
+factory records byte-identical, and passed eight isolated hostname
+confirmation and lost-confirmation cases. Measured stack paint left
+83 B routed and 81 B Ethernet. These samples do not qualify HTTP or
+worst-case concurrent workloads. All banks still warn. Test every build
+profile before adopting a change.
+
+Prefer direct receiver calls first, with the digest included if the
+larger placement group fits all callers. Then validate selective flags
+under HTTP and CLI load. Keep the common area available for recovery.
+Moving the receiver there freed 906 banked bytes, of which 839 moved
+and 67 disappeared. This leaves just 534 common bytes before the routed
+gate. A firmware profile decision and shared save design remain open.

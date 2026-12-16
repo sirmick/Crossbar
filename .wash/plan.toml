@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 120
+revision = 138
 legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automatic retries"
 
 [[node]]
@@ -381,3 +381,49 @@ legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automati
   body = "Fit the same single volatile hostname trial on the M3D UDP/TFTP path. Measure both compact builds before deciding on any further feature tradeoffs. Preserve ordinary images and local recovery. Simulation only."
   state = "done"
   revision = 120
+
+[[node]]
+  id = "M3EZ"
+  title = "Measure compact code savings without feature cuts"
+  template = "step"
+  parent = "M3E"
+  needs = ["M3EY"]
+  body = "Owner choice 223bab92df60df3cc6f1b3bb09197ad7. Compare against e3344ea4 on both compact boards. Keep features, existing layout, loader, updates, ownership and resource thresholds. Experiments only. Measure full links, timing and stack where feasible. Report options before any integration."
+  state = "done"
+  revision = 138
+
+[[node]]
+  id = "M3EZC"
+  title = "Constant data and generated code"
+  template = "step"
+  parent = "M3EZ"
+  body = "Measure the largest data consumers and a low-risk generator optimization."
+  state = "done"
+  revision = 137
+
+[[node]]
+  id = "M3EZF"
+  title = "SDCC flag sweep"
+  template = "step"
+  parent = "M3EZ"
+  body = "Re-measure per-object optimizer settings and linked headroom."
+  state = "done"
+  revision = 135
+
+[[node]]
+  id = "M3EZP"
+  title = "Bank packing and comparison"
+  template = "step"
+  parent = "M3EZ"
+  body = "Measure addressable placement gains vs actual savings and verify candidate combinations."
+  state = "done"
+  revision = 134
+
+[[node]]
+  id = "M3EZR"
+  title = "Receiver code size"
+  template = "step"
+  parent = "M3EZ"
+  body = "Prototype reducing duplication in cooperative receipt and trial paths without changing protocol."
+  state = "done"
+  revision = 136
