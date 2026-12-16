@@ -177,9 +177,8 @@ by reconnection without another query. Check subsequent heartbeats, sampled live
 and CLI hostnames, flash task counters, hardware timeouts and overruns.
 
 Elapsed times use the simulator clock and include polling granularity.
-The daemon uses host monotonic time. This single-block static fixture
-does not qualify real-time deadlines, TFTP loss, activation,
-persistence or hardware.
+The daemon uses host monotonic time. These static tests do not qualify
+real-time deadlines, general packet loss, activation, persistence or hardware.
 
 ### First routed run
 
@@ -198,3 +197,29 @@ overrun or hardware timeout was observed.
 
 Polling was every 20 simulated ms during receipt. Stack and peaks cover
 the whole boot through reconnect, including UART inspection.
+
+### Multi-block receipt and lost final ACK
+
+The same command now publishes two more revisions after reconnect.
+Synthetic VLANs 2 through 35 bring the public RC1 to 1038 bytes. Shortening
+the last VLAN name by 14 bytes produces exactly 1024 bytes without padding.
+For each revision the relay requires one query and one RRQ, then alternating
+DATA and ACK on the same pair of UDP ports. It compares every DATA block
+with the compiler output and checks the complete public buffer at job 4.
+
+The 1038-byte case ends with 14 bytes in DATA 3. The 1024-byte case
+requires an empty DATA 3. The relay discards its first ACK 3 and pauses
+rtlsim while waiting up to three host seconds for the daemon's one-second
+retry. It requires the same empty DATA 3 and another ACK 3. This exercises
+duplicate handling during validation without measuring firmware timeout
+or real-time final ACK retention. Each transfer must leave the running
+hostname unchanged, with no flash jobs and another successful heartbeat.
+
+Both boards passed with the first routed build above. Merged lengths were
+1082 and 1068 bytes respectively. ACK sequences were 1/2/3 and 1/2/3/3.
+Simulated times exclude the pause for retransmission.
+
+| Compact board | 1038 B | 1024 B with loss | Stack left | Peak pass | Peak ctrl |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| KeepLink RTL8373 | 2.64 s | 2.62 s | 79 B | 3938 µs | 104 µs |
+| SWGT024 RTL8372 | 2.58 s | 2.58 s | 79 B | 3962 µs | 110 µs |
