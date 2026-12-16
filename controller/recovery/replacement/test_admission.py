@@ -1,0 +1,155 @@
+"""Host-only synthetic admission and reboot tests for both compact profiles."""
+import unittest
+from dataclasses import replace
+from hashlib import sha256
+
+from admission import Evidence, LIMIT, Refused, classify, recover, save
+from test_journal import BOARDS, SMALL, BLANK, HOME, SECTOR, codec, finish, initial, records
+
+
+def packed(data):
+    body = data.ljust(LIMIT, b'\xff')
+    return body + sha256(body).digest() + b'\0'
+
+
+class Admission(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.cases = []
+        for size, board in BOARDS.items():
+            small = size == SMALL
+            proof = Evidence(size, 0x7e000 if small else 0x100000, SECTOR, HOME,
+                             compact=True, geometry_verified=True, install_verified=True,
+                             compatible_rescue=True, exclusive=True, idle=True,
+                             media_reliable=True, conversion_complete=small,
+                             reservation_audited=not small, lifecycle="trusted")
+            schema = codec.Schema(board=codec.Board(board))
+            cls.cases.append((schema, proof, proof.qualify(board), records(board)))
+
+    def refused(self, flash, steps):
+        snapshot = flash.copy()
+        with self.assertRaises(Refused):
+            next(steps)  # even an unapplied first write is a failure
+        self.assertTrue(snapshot == flash)
+
+    def test_admission(self):
+        for schema, proof, journal, (old, new, _, _) in self.cases:
+            clean = initial(journal, old)
+            pending = {HOME: BLANK, proof.scratch: packed(new)}
+            for key, value in vars(proof).items():
+                if value is False:
+                    continue
+                bad = replace(proof, **{key: False if value is True else None})
+                self.refused(pending, recover(schema, bad, pending))
+                for op in ("local", "managed"):
+                    self.refused(clean, save(schema, bad, clean, op, new,
+                                             authorized=True, confirmed=True))
+            for bad in (replace(proof, size=1 << 20), replace(proof, scratch=HOME),
+                        replace(proof, scratch=0x7a000), replace(proof, erase_size=8192)):
+                self.refused(pending, recover(schema, bad, pending))
+            first = replace(proof, lifecycle="first")
+            self.assertEqual(classify(schema, first, clean)[0], "clean")
+            self.assertFalse(list(recover(schema, first, clean)))
+            self.assertFalse(list(recover(schema, proof, clean)))
+            self.refused(clean, save(schema, first, clean, "local", new, authorized=True))
+            for raw in (BLANK[:-2] + b'X\xff', packed(new),
+                        packed(new)[:-1] + b'\xff', BLANK[:-1] + b'\0'):
+                flash = {HOME: clean[HOME], proof.scratch: raw}
+                self.refused(flash, recover(schema, first, flash))
+                self.assertIn(classify(schema, proof, flash)[0], ("discard", "retire", "replay"))
+
+    def test_indistinguishable_reset(self):
+        for schema, proof, journal, (_, new, _, factory) in self.cases:
+            # Same bytes after a authorized enrollment over defaults or a legacy
+            # reset over stale redo. Only the former permits trusting history.
+            flash = initial(journal, factory)
+            flash[proof.scratch] = packed(new)
+            unknown = replace(proof, lifecycle="unknown")
+            self.refused(flash, recover(schema, unknown, flash))
+            self.assertTrue(classify(schema, proof, flash) == ("replay", initial(journal, new)[HOME]))
+
+    def test_conflicts(self):
+        for schema, proof, journal, (old, new, _, _) in self.cases:
+            flash = initial(journal, old)
+            markers = [m.ljust(SECTOR, b'\xff') for m in (b'UPD1', b'CNV1', b'\xffNV1', b'garbage')]
+            for raw in (*markers,
+                        packed(b'bad'), packed(new)[:-2] + b'\x01\x01',
+                        packed(new)[:LIMIT] + bytes(33), BLANK[:-1]):
+                flash[proof.scratch] = raw
+                self.refused(flash, recover(schema, proof, flash))
+                self.refused(flash, save(schema, proof, flash, "managed", new,
+                                         authorized=True, confirmed=True))
+            for home in (BLANK, old, b'\0' * SECTOR, old.ljust(SECTOR, b'\x01')):
+                flash = {HOME: home, proof.scratch: BLANK}
+                self.refused(flash, recover(schema, proof, flash))
+            flash = {HOME: BLANK, proof.scratch: packed(new)[:-1] + b'\xff'}
+            self.refused(flash, recover(schema, proof, flash))
+
+    def test_ownership_and_serialization(self):
+        for schema, proof, journal, (old, new, released, factory) in self.cases:
+            flash = initial(journal, new)
+            for op, data in (("release", factory), ("reset", released), ("other", new),
+                             ("managed", released), ("local", factory),
+                             ("managed", new + b'\xff'), ("local", bytes(LIMIT + 1))):
+                self.refused(flash, save(schema, proof, flash, op, data,
+                                         authorized=True, confirmed=True))
+            for path in ("web.password ", "controller.address ", "controller.passkey ",
+                         "controller.peer "):
+                changed = codec.txt2bin(schema, [line for line in codec.bin2txt(schema, new)
+                                                if not line.startswith(path)])
+                self.refused(flash, save(schema, proof, flash, "managed", changed,
+                                         authorized=True, confirmed=True))
+            self.refused(flash, save(schema, proof, flash, "managed", old, authorized=True))
+            self.refused(flash, save(schema, proof, flash, "local", old))
+            flash[proof.scratch] = packed(old)
+            self.refused(flash, save(schema, proof, flash, "reset", factory, authorized=True))
+            for data in (released, factory):
+                flash = initial(journal, data)
+                self.refused(flash, save(schema, proof, flash, "managed", data,
+                                         authorized=True, confirmed=True))
+
+    def test_cut_and_recut(self):
+        for schema, proof, journal, (old, new, released, factory) in self.cases:
+            self.assertEqual(journal.limit, 4063)
+            for op, before, after in (("local", old, new), ("managed", old, new),
+                                      ("release", new, released), ("reset", new, factory)):
+                flash = initial(journal, before)
+                expected = flash.copy()
+                for step in save(schema, proof, flash, op, after, authorized=True, confirmed=True):
+                    n = len(step.data)
+                    for count in sorted({0, 1, n // 2, n - 1, n, min(n, 4075)}):
+                        cut = flash.copy()
+                        step.apply(cut, count)
+                        if step.offset == SECTOR - 1 and count:
+                            expected = initial(journal, after)
+                        self.assertTrue(classify(schema, proof, cut)[1] == expected[HOME])
+                        for retry in recover(schema, proof, cut):
+                            for prefix in ((1, 6, 4075) if retry.erase else (8,)):
+                                again = cut.copy()
+                                retry.apply(again, prefix)
+                                finish(again, recover(schema, proof, again))
+                                self.assertTrue(again == expected)
+                            retry.apply(cut)
+                        self.assertTrue(cut == expected)
+                    step.apply(flash)
+                self.assertTrue(flash == initial(journal, after))
+
+    def test_failed_verification(self):
+        for schema, proof, journal, (old, new, _, _) in self.cases:
+            for skip in range(6):
+                flash = initial(journal, old)
+                with self.assertRaises(IOError):
+                    steps = save(schema, proof, flash, "managed", new,
+                                 authorized=True, confirmed=True)
+                    for i, step in enumerate(steps):
+                        if i != skip:
+                            step.apply(flash)
+                uncertain = replace(proof, media_reliable=False)
+                self.refused(flash, recover(schema, uncertain, flash))
+                # Re-establish stable media and exclusive history independently.
+                finish(flash, recover(schema, proof, flash))
+                self.assertTrue(flash == initial(journal, old if skip < 3 else new))
+
+
+if __name__ == "__main__":
+    unittest.main()
