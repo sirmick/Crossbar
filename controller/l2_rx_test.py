@@ -137,6 +137,8 @@ class Trial(Transfer):
         super().__init__(device, mac, machine, build, 1, data, case)
         self.applied = False
         self.confirm = False
+        self.held = None
+        self.dropped = 0
 
     def response(self, frame, outbound):
         check(self.seq == 1 and self.gets == [0] and self.block == 1,
@@ -154,6 +156,9 @@ class Trial(Transfer):
             self.applied = True
         else:
             self.confirm = True
+            if self.case == "reconnect":
+                self.held = frame
+                return None
             if self.case == "lost":
                 return None
             if self.case == "wrong-seq":
@@ -180,6 +185,7 @@ def exercise(sim, tap, d, bins, machine, image, ram_case):
     original = None
     checkin = None
     acknowledged = None
+    last_ack = None
 
     def job():
         return sim.peek("sim_job", 1)[0]
@@ -188,7 +194,7 @@ def exercise(sim, tap, d, bins, machine, image, ram_case):
         return sim.peek("hostname", 24).split(b"\0", 1)[0]
 
     def relay(frame, outbound):
-        nonlocal checkin, acknowledged
+        nonlocal checkin, acknowledged, last_ack
         if frame[12:14] != TYPE:
             # Linux may emit IGMP when bringing up the bridge. Relay only RC_TYPE.
             check(not outbound or frame[12:14] != b"\x08\x00", "unexpected switch IPv4")
@@ -206,9 +212,20 @@ def exercise(sim, tap, d, bins, machine, image, ram_case):
             checkin = kind, seq
         elif not outbound and kind == ACK:
             check(checkin and checkin[1] == seq, "unmatched M1 ACK")
-            acknowledged = checkin[0]
-            checkin = None
+            request, checkin = checkin[0], None
+            if ram_case == "reconnect" and transfer and request == HEARTBEAT:
+                transfer.dropped += 1
+                return None
+            acknowledged = request
+            last_ack = sim.time()[1]
         return frame
+
+    def inject(packet):
+        try:
+            taken = sim.nic_inject(PHY, packet)
+        except Exception:
+            raise RuntimeError("simulator injection failed") from None
+        check(taken, "TAP frame dropped")
 
     def pump(ms):
         sim.run(ms)
@@ -222,11 +239,7 @@ def exercise(sim, tap, d, bins, machine, image, ram_case):
         while select.select([tap], [], [], 0)[0]:
             packet = relay(os.read(tap, 65536), False)
             if packet:
-                try:
-                    taken = sim.nic_inject(PHY, packet)
-                except Exception:
-                    raise RuntimeError("simulator injection failed") from None
-                check(taken, "TAP frame dropped")
+                inject(packet)
 
     def cli(line=""):
         if line:
@@ -283,8 +296,41 @@ def exercise(sim, tap, d, bins, machine, image, ram_case):
                 return
         raise AssertionError("missing daemon check-in")
 
+    def reconnect(previous, applied, before):
+        released = False
+        rollback = None
+        while sim.time()[1] - applied < 61_000_000:
+            pump(100)
+            now = sim.time()[1]
+            current = job()
+            check(current != 9, "held CONFIRM accepted after reconnect")
+            check(current in (7, 10), "unexpected outcome during ACK loss")
+            if current == 10 and rollback is None:
+                rollback = now - applied
+                unchanged()
+            if acknowledged == REGISTER and not released and now - last_ack >= 200_000:
+                # The one-second liveness tick and five-second retry can skew REGISTER.
+                check(transfer.held and transfer.dropped and
+                      74_000_000 <= last_ack - previous <= 82_000_000,
+                      "missing expiry and re-registration")
+                check(now - applied < 60_000_000, "missed original confirmation window")
+                print("REGISTER ACK gap us", last_ack - previous, "release us", now - applied,
+                      "job", current, flush=True)
+                inject(transfer.held)
+                released = True
+        check(released and rollback is not None, "missing reconnect or rollback")
+        check(int(field("state.controller.acks")) == before + 1 and
+              field("state.controller.status") == "online", "REGISTER ACK not consumed")
+        return rollback
+
     def trial(data):
-        nonlocal transfer
+        nonlocal transfer, acknowledged
+        before = int(field("state.controller.acks"))
+        previous = last_ack
+        acknowledged = None
+        if ram_case == "reconnect":
+            while sim.time()[1] - previous < 25_000_000:
+                pump(100)
         arm(daemon)
         pump(100)
         unchanged()
@@ -305,9 +351,12 @@ def exercise(sim, tap, d, bins, machine, image, ram_case):
         check(all(cfg.count(name) == 1 and cfg.replace(name, bytes(len(name))) == old
                   for cfg, old in zip(trial_settings, baseline)), "unexpected OM changes")
         no_flash()
-        while job() == 7 and sim.time()[1] - applied < 62_000_000:
-            pump(100 if transfer.confirm else 20)
-        elapsed = sim.time()[1] - applied
+        if ram_case == "reconnect":
+            elapsed = reconnect(previous, applied, before)
+        else:
+            while job() == 7 and sim.time()[1] - applied < 62_000_000:
+                pump(100 if transfer.confirm else 20)
+            elapsed = sim.time()[1] - applied
         check(transfer.confirm, "no matching confirmation observed")
         success = ram_case == "confirm"
         terminal = 9 if success else 10
@@ -317,9 +366,16 @@ def exercise(sim, tap, d, bins, machine, image, ram_case):
             check(merged == len(data) + 46, "missing local binding")
             for _ in range(610):
                 pump(100)
+            check(acknowledged == HEARTBEAT and last_ack > start and
+                  int(field("state.controller.acks")) > before and
+                  field("state.controller.status") == "online", "no post-start heartbeat")
             check(settings() == trial_settings, "confirmed settings changed")
         else:
-            check(59_000_000 <= elapsed <= 62_000_000, "wrong rollback deadline")
+            if ram_case == "reconnect":
+                check(74_000_000 <= applied + elapsed - previous <= 82_000_000,
+                      "wrong liveness rollback time")
+            else:
+                check(59_000_000 <= elapsed <= 62_000_000, "wrong rollback deadline")
             unchanged()
         expected = NAME.encode() if success else original
         check(field("sys.hostname").encode() == expected and live_name() == expected
@@ -410,7 +466,7 @@ def main():
     parser.add_argument("image", type=Path)
     parser.add_argument("--bin-dir", type=Path, default=HERE / "build")
     parser.add_argument("--ovs", type=Path, default=Path("/home/mick/src/ovs-rtlpg"))
-    parser.add_argument("--ram-case", choices=("confirm", "lost", "wrong-seq"))
+    parser.add_argument("--ram-case", choices=("confirm", "lost", "wrong-seq", "reconnect"))
     args = parser.parse_args()
     profile = "l2ram" if args.ram_case else "l2"
     image = args.image

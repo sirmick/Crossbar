@@ -97,7 +97,7 @@ for m in KEEPLINK_KP_9000_9XHPML_V1_2 SWGT024_V2_0_UNMANAGED; do
     flags=(MACHINE="$m" LAYOUT=compact OM_DBG=0 OM_HELP=0 DIGEST=1 OM_STRICT=1 RX=l2ram)
     make -j4 "${flags[@]}"
     image=$(make -s "${flags[@]}" --eval='print-app: ; @echo $(BUILDDIR)/rtlplayground-$(FILENAME_EXTENSION).bin' print-app)
-    for scenario in confirm lost wrong-seq; do
+    for scenario in confirm lost wrong-seq reconnect; do
         sudo -n unshare --net python3 -B controller/l2_rx_test.py "$image" \
             --bin-dir "$BIN" --ram-case "$scenario"
     done
@@ -112,10 +112,18 @@ compares both OM copies with the enrolled baseline except for the name.
 The relay checks APPLIED and CONFIRM against sequence 1 and revision 1.
 
 - **confirm** forwards CONFIRM and requires job 9 with the new name
-  still present after the original rollback deadline.
+  still present after the original rollback deadline. Require a matching
+  post-start HEARTBEAT/ACK and an increase in the firmware ACK counter.
 - **lost** discards CONFIRM. **wrong-seq** delivers it with sequence 2.
   Both must reach job 10 after about 60 simulated seconds and restore
   the original running and candidate bytes.
+- **reconnect** waits 25 simulated seconds after the acknowledged
+  heartbeat before dispatch. Hold the real CONFIRM and drop heartbeat
+  ACKs until the switch expires its 75-second liveness timer. Allow the
+  new REGISTER/ACK, then inject the unchanged CONFIRM 200 ms later,
+  inside the original 60-second trial window. Require job 10, restoration
+  of both OM copies, online status and exactly one additional accepted
+  ACK. Watch through the original deadline for any job 9.
 
 Check UART readback and scheduler flash counters independently of the
 daemon. Sending CONFIRM gives the daemon no proof of settlement. No
