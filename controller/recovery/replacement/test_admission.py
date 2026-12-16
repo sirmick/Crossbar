@@ -1,9 +1,11 @@
 """Host-only synthetic admission and reboot tests for both compact profiles."""
 import unittest
+from functools import lru_cache
+from unittest.mock import patch
 from dataclasses import replace
 from hashlib import sha256
 
-from admission import Evidence, LIMIT, Refused, classify, recover, save
+from admission import decode, Evidence, LIMIT, Refused, classify, recover, save
 from test_journal import BOARDS, SMALL, BLANK, HOME, SECTOR, codec, finish, initial, records
 
 
@@ -140,6 +142,31 @@ class Admission(unittest.TestCase):
                 flash = initial(journal, data)
                 self.refused(flash, save(schema, proof, flash, "managed", data,
                                          authorized=True, confirmed=True))
+
+    def test_every_first_cut(self):
+        # Only cache pure codec work on repeated, byte-identical inputs.
+        # Admission, selection, replay and erase still run on every cut.
+        with patch("admission.decode", lru_cache(maxsize=128)(decode)):
+            for schema, proof, journal, (old, new, released, factory) in self.cases:
+                for op, before, after in (("local", old, new), ("managed", old, new),
+                                          ("release", new, released), ("reset", new, factory)):
+                    flash = initial(journal, before)
+                    prior = flash.copy()
+                    successor = initial(journal, after)
+                    committed = False
+                    for step in save(schema, proof, flash, op, after, authorized=True, confirmed=True):
+                        marker = step.address == proof.scratch and step.offset == SECTOR - 1
+                        for n in range(len(step.data) + 1):
+                            cut = flash.copy()
+                            step.apply(cut, n)
+                            expected = successor if committed or (marker and n) else prior
+                            where = (schema.board.name, op, step.address, step.offset, n)
+                            self.assertTrue(classify(schema, proof, cut)[1] == expected[HOME], where)
+                            finish(cut, recover(schema, proof, cut))
+                            self.assertTrue(cut == expected, where)
+                        committed |= marker
+                        step.apply(flash)
+                    self.assertTrue(committed and flash == successor)
 
     def test_cut_and_recut(self):
         for schema, proof, journal, (old, new, released, factory) in self.cases:

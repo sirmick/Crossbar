@@ -13,8 +13,8 @@ python3 -B -W ignore::ResourceWarning test_admission.py -v
 python3 -B -W ignore::ResourceWarning test_journal.py -v
 ```
 
-Eight admission tests and six existing journal tests passed. Admission
-samples byte-prefix cuts in each write and cuts again during recovery,
+Nine admission tests and six existing journal tests passed. Admission
+checks every first byte-prefix cut (65,560 per board) and samples recuts during recovery,
 including inside a digest during cleanup. It checks the entire padded
 startup for local and confirmed managed edits, release and reset. It also
 omits each write, tests readback failure and checks refusals before the
