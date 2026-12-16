@@ -532,23 +532,33 @@ STEP(ctrl, tick)
 #ifdef CONFIG_RX_SIM
 /* rtlsim only. One synthetic offer per boot, independent of ctrl. */
 #include "config_rx.h"
+#ifndef SCHED_SWEEP
+#include "om_gen.h"
+#endif
 __xdata struct cfg_rx_offer sim_offer;
 __xdata uint8_t sim_payload[4096];
 volatile __xdata uint8_t sim_job;
 __xdata uint16_t sim_result;
 static __xdata uint16_t sim_pos;
+/* Mailbox writes cannot restart a job or acknowledge before state 7. */
+static __xdata uint8_t sim_phase;
 
 TASK(rxsim, fixed, once)
 STEP(rxsim, tick)
 {
-	if (sim_job == 1) {
+	if (!sim_phase) {
+		if (sim_job == 6) {
+			if (!om_trial_begin())
+				goto rejected;
+		} else if (sim_job != 1)
+			goto pending;
 		if (!cfg_rx_begin(&sim_offer))
 			goto failed;
 		cfg_rx_in.mode = sim_offer.mode;
 		cfg_rx_in.number = sim_offer.mode == CFG_RX_TFTP;
 		sim_pos = 0;
-		sim_job = 2;
-	} else if (sim_job == 2) {
+		sim_job = sim_phase = 2;
+	} else if (sim_phase == 2) {
 		cfg_rx_in.length = sim_offer.length - sim_pos;
 		if (cfg_rx_in.length > 512)
 			cfg_rx_in.length = 512;
@@ -559,19 +569,57 @@ STEP(rxsim, tick)
 		cfg_rx_in.number++;
 		if (cfg_rx_in.length < 512 ||
 		    (sim_offer.mode == CFG_RX_ETH && sim_pos == sim_offer.length))
-			sim_job = 3;
-	} else if (sim_job == 3) {
+			sim_job = sim_phase = 3;
+	} else if (sim_phase == 3) {
 		sim_result = cfg_rx_step();
 		if (!sim_result)
 			goto failed;
 		if (sim_result >= 8) {
 			cfg_rx_cancel();
-			sim_job = 4;
+			if (!om_trial) {
+				sim_job = 4;
+				sim_phase = 0;
+				goto pending;
+			}
+			sim_phase = 4;
 		}
+	} else if (sim_phase == 4) {
+		switch (om_trial_step()) {
+		case TRIAL_REJECT:
+			goto failed;
+		case TRIAL_STARTED:
+			sim_phase = 6;
+		}
+	} else if (om_apply_st == E_CFGAPPLY_CONFIRM) {
+		if (sim_phase == 6)
+			sim_job = sim_phase = 7;
+		else if (sim_job == 8 && !om_confirmed && (int16_t)(sched_ticks() - om_deadline) < 0) {
+			om_confirmed = 1;
+			om_job_wake();
+		}
+	} else if (om_trial != TRIAL_ACTIVE) {	/* last settle copy complete */
+		if (om_trial == TRIAL_SETTLED)
+			om_trial = TRIAL_IDLE;
+		if (om_apply_st == E_CFGAPPLY_DONE)
+			sim_job = 9;
+		else {
+			sim_result = 0;
+			sim_job = om_apply_st == E_CFGAPPLY_FAILED ? 11 : 10;
+		}
+		goto done;
 	}
+pending:
 	return STEP_SLEEP(S_RXSIM_TICK, 5);
 failed:
-	sim_job = 5;
+	if (!om_trial) {
+		sim_job = 5;
+		goto done;
+	}
+	om_trial = TRIAL_IDLE;
+rejected:
+	sim_result = 0;
+	sim_job = 10;
+done:
 	return STEP_SLEEP(S_RXSIM_TICK, SCHED_FOREVER);
 }
 #endif

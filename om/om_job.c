@@ -16,6 +16,9 @@
 #include "om_gen.h"
 #endif
 
+#ifdef CONFIG_RX_SIM
+__xdata uint16_t om_deadline;
+#endif
 static __xdata uint8_t cfg_slot, cfg_r, cfg_w;
 #define CFG_GET_WAIT	50	/* x 100 ms: a rollback waits for a get this long, at most */
 
@@ -48,6 +51,14 @@ STEP(cfg, apply)
 		return S_CFG_SETTLE;		/* exit: applied, no window */
 	}
 	om_apply_st = E_CFGAPPLY_CONFIRM;
+#ifdef CONFIG_RX_SIM
+	if (om_trial) {
+		/* Absolute 200 Hz deadline avoids accumulated sleep rounding. */
+		om_deadline = sched_ticks() + 60u * 200;
+		task_until(om_deadline);
+		return S_CFG_WINDOW;
+	}
+#endif
 	return STEP_SLEEP(S_CFG_WINDOW, 1000);	/* exit: the window, a second at a time */
 }
 
@@ -57,6 +68,10 @@ STEP(cfg, window)
 		om_settle(OM_A_DONE);
 		return S_CFG_SETTLE;		/* exit: confirmed */
 	}
+#ifdef CONFIG_RX_SIM
+	if (om_trial)
+		om_confirm_s = 0;
+#endif
 	if (om_confirm_s && --om_confirm_s)	/* a second gone: the window ends at N s */
 		return STEP_SLEEP(STEP_STAY, 1000);	/* exit: the next second, or confirm's wake */
 	if (cli_job == CLI_JOB_OM) {	/* a get or diff is streaming: it uses the engine */

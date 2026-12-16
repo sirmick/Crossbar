@@ -279,3 +279,9 @@ clean:
 	$(MAKE) -C stp clean
 
 .PHONY: all run quick stp clean
+
+# Isolate the opt-in RAM trial from ordinary OM binaries and flags.
+.PHONY: test-ram-apply
+test-ram-apply:
+	$(MAKE) BUILDDIR=$(BUILDDIR)/ram CC="$(CC) -DOM_STRICT=1 -DCONFIG_RX_SIM" $(BUILDDIR)/ram/test_om
+	$(BUILDDIR)/ram/test_om

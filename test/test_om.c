@@ -18,6 +18,7 @@
 #include "machine.h"
 #include "cmd_parser.h"
 #include "om_gen.h"
+#include "om_strict.h"
 #include "cmd_editor.h"
 
 /* ---- the environment om.c links against ---------------------------------- */
@@ -271,7 +272,18 @@ static int t_syslog;
 static struct cfg_syslog syslog_new;
 uint8_t om_apply_syslog(uint8_t idx) { t_syslog++; syslog_new = cfg_run.syslog; return OM_OK; }
 static int t_dns, t_ntp, t_web, t_mgmt, t_renew, t_sysa;
-uint8_t om_apply_sys(uint8_t idx) { t_sysa++; return OM_OK; }
+#ifdef CONFIG_RX_SIM
+static uint8_t fail_sys_state;
+#endif
+uint8_t om_apply_sys(uint8_t idx)
+{
+	t_sysa++;
+#ifdef CONFIG_RX_SIM
+	if (fail_sys_state && om_apply_st == fail_sys_state)
+		return OM_ERR;
+#endif
+	return OM_OK;
+}
 uint8_t om_check_sys(uint8_t idx) { if (strchr(cfg_cand.sys.hostname, ' ')) { om_fail(OM_E_HOSTNAME_SPACE); return OM_ERR; } return OM_OK; }
 uint8_t om_derive_sys(uint8_t idx) { strcpy((char *)om_val, "RTLPlayground-0a0b0c"); return OM_OK; }
 uint8_t om_apply_mgmt(uint8_t idx) { t_mgmt++; return OM_OK; }
@@ -3552,6 +3564,62 @@ static void udp_cases(void)
 	saved_dhcp_boot();
 }
 
+#ifdef CONFIG_RX_SIM
+/* Start at the strict decoder's handoff. The simulator covers the mailbox. */
+static int start_trial(void)
+{
+	uint8_t r;
+	do {
+		r = om_trial_step();
+	} while (r == TRIAL_MORE);
+	return r == TRIAL_STARTED;
+}
+
+static void trial_cases(void)
+{
+	struct cfg before;
+	om_init();
+	expect("set sys.hostname local", "ok\n");
+	CHECK(!om_trial_begin() && !strcmp(cfg_cand.sys.hostname, "local"), "pending edit retained");
+	expect("apply", "ok\n");
+	CHECK(!om_trial_begin() && !strcmp(cfg_run.sys.hostname, "local"), "unsaved apply retained");
+
+	om_init();
+	strcpy(cfg_run.web.password, "fixture");
+	cfg_cand = cfg_roll = before = cfg_run;
+	CHECK(om_trial_begin() && !om_trial_begin(), "exclusive owner");
+	om_stage = before;
+	strcpy(om_stage.sys.hostname, "trial");
+	om_stage.mgmt.vlan++;
+	CHECK(!start_trial() && !job_on, "reject non-hostname changes");
+	om_trial = TRIAL_IDLE;
+	CHECK(om_trial_begin(), "acquire for failure test");
+	om_stage.mgmt.vlan--;
+	fail_sys_state = E_CFGAPPLY_RUNNING;
+	CHECK(start_trial(), "start failing apply");
+	job_run();
+	CHECK(om_trial == TRIAL_SETTLED && om_apply_st == E_CFGAPPLY_ROLLED_BACK &&
+	      !om_dirty && !memcmp(&before, &cfg_run, sizeof before) &&
+	      !memcmp(&before, &cfg_cand, sizeof before) && !memcmp(&before, &cfg_roll, sizeof before),
+	      "failed apply fully undone, no candidate left");
+	om_trial = TRIAL_IDLE;
+
+	fail_sys_state = E_CFGAPPLY_UNDO;
+	CHECK(om_trial_begin() && start_trial(), "start timed trial");
+	job_run();
+	CHECK(om_confirm_s == 60 && !strcmp(cfg_run.sys.hostname, "trial") &&
+	      !strcmp(cfg_run.web.password, "fixture"), "applied with local ownership");
+	CHECK(!t_strcmp(prompt(), "[applying] "), "no local confirm prompt during managed trial");
+	expect("confirm", "err: applying\n");
+	expect("save", "err: applying\n");
+	seconds(60);
+	CHECK(om_trial == TRIAL_FAULT && !om_trial_begin(), "failed undo inhibits deployment");
+	expect("get state.cfg.apply", "state.cfg.apply failed\nok\n");
+	expect("set sys.hostname retry", "err: rollback failed\n");
+	expect("save", "err: rollback failed\n");
+}
+#endif
+
 int main(int argc, char **argv)
 {
 	(void)argc;
@@ -3586,6 +3654,9 @@ int main(int argc, char **argv)
 	dhcp_renewal_cases();
 	udp_cases();
 	ownership_cases();
+#ifdef CONFIG_RX_SIM
+	trial_cases();
+#endif
 	printf("\n%d checks, %d failed\n", tests_run, tests_failed);
 	return tests_failed != 0;
 }

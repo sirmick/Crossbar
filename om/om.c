@@ -1619,6 +1619,11 @@ static void next_instance(void)
  * index straight: no get can run meanwhile (om_cmd() refuses while om_busy).
  */
 __xdata uint8_t om_apply_st, om_confirm_s, om_confirmed, om_dirty, om_cut, om_full;
+#ifdef CONFIG_RX_SIM
+__xdata uint8_t om_trial;
+static __xdata uint8_t trial_dirty;
+static __xdata uint16_t trial_at;
+#endif
 static __xdata uint8_t l_saved;		/* the candidate is the saved config, as loaded */
 
 #ifdef O_CFG_CONTROLLER
@@ -1748,6 +1753,14 @@ void om_settle(uint8_t r) __banked
 {
 	if (om_apply_st == E_CFGAPPLY_UNDO) {
 		om_apply_st = r == OM_A_DONE ? E_CFGAPPLY_ROLLED_BACK : E_CFGAPPLY_FAILED;
+#ifdef CONFIG_RX_SIM
+		/* A failed managed apply must not leave its candidate for local apply. */
+		if (om_trial == TRIAL_ACTIVE) {
+			a_timeout = 1;
+			if (r == OM_A_DONE)
+				om_dirty = trial_dirty;
+		}
+#endif
 		if (a_timeout) {		/* nobody waits for this one */
 			x_add(X_CAND_RUN);
 			om_pend = 0;
@@ -1763,6 +1776,14 @@ void om_settle(uint8_t r) __banked
 
 uint8_t om_copy(void) __banked		/* the queued copies' next chunk: 1 while more */
 {
+#ifdef CONFIG_RX_SIM
+	if (om_trial == TRIAL_ACTIVE) {
+		if (x_step())
+			return 1;
+		om_trial = om_apply_st == E_CFGAPPLY_FAILED ? TRIAL_FAULT : TRIAL_SETTLED;
+		return 0;
+	}
+#endif
 	return x_step();
 }
 
@@ -1780,6 +1801,50 @@ static uint8_t om_busy(void)		/* the cfg job is walking, or a copy is queued */
 		return 1;
 	return 0;
 }
+
+#ifdef CONFIG_RX_SIM
+uint8_t om_trial_begin(void) __banked
+{
+	if (om_trial || om_booting || cli_job || om_busy() || om_pend ||
+	    /* Blank startup boots the embedded factory config dirty. Only
+	     * boot leaves IDLE. Any local apply ends in another state. */
+	    (om_dirty && om_apply_st != E_CFGAPPLY_IDLE) ||
+	    om_apply_st == E_CFGAPPLY_CONFIRM || om_apply_st == E_CFGAPPLY_FAILED)
+		return 0;
+	trial_dirty = om_dirty;
+	trial_at = 0;
+	om_trial = TRIAL_ACTIVE;
+	return 1;
+}
+
+/* After strict success, compare both sides of hostname in bounded
+ * chunks, including every keyed slot and local-only field. */
+uint8_t om_trial_step(void) __banked
+{
+	enum { HOST_START = offsetof(struct cfg, sys.hostname),
+	       HOST_END = HOST_START + sizeof(cfg_run.sys.hostname) };
+	if (!trial_at) {
+		if (memcmp(RUN, &om_stage, HOST_START) ||
+		    !memcmp(cfg_run.sys.hostname, om_stage.sys.hostname, sizeof(cfg_run.sys.hostname)))
+			return TRIAL_REJECT;
+		trial_at = HOST_END;
+	}
+	if (memcmp(RUN + trial_at, (__xdata uint8_t *)&om_stage + trial_at,
+	           sizeof(struct cfg) - trial_at > X_CHUNK ? X_CHUNK : sizeof(struct cfg) - trial_at))
+		return TRIAL_REJECT;
+	trial_at += X_CHUNK;
+	if (trial_at < sizeof(struct cfg))
+		return TRIAL_MORE;
+	if (!om_job_start())
+		return TRIAL_REJECT;
+	memcpy(cfg_cand.sys.hostname, om_stage.sys.hostname, sizeof(cfg_run.sys.hostname));
+	l_saved = om_confirmed = 0;
+	om_pend = 1;
+	om_confirm_s = 60;
+	apply_begin();
+	return TRIAL_STARTED;
+}
+#endif
 
 static uint8_t in_window(void)		/* a confirm window is open: err (the verb) */
 {
@@ -3469,8 +3534,20 @@ static uint8_t verb_of(void)		/* the verb at p: its index, or 0xff */
 
 uint8_t om_cmd(void) __banked
 {
+#ifdef CONFIG_RX_SIM
+	if (om_trial == TRIAL_ACTIVE || om_trial == TRIAL_SETTLED) {
+		err_line("err: applying\n");
+		return 1;
+	}
+#endif
 	word(0);
 	k = verb_of();
+#ifdef CONFIG_RX_SIM
+	if (om_trial == TRIAL_FAULT && k != 0) {
+		err_line("err: rollback failed\n");
+		return 1;
+	}
+#endif
 	if (k == 0xff)
 		return 0;
 	if (om_busy()) {			/* the walk shares the engine's cursor */
@@ -3663,6 +3740,10 @@ uint8_t om_tab(uint8_t arg) __banked
 		if (t_list)
 			write_char('\n');
 	}
+#ifdef CONFIG_RX_SIM
+	if (om_trial)
+		goto bel;
+#endif
 	if (cursor != cmd_line_len || om_busy() || cli_job)
 		goto bel;
 	con_line[cmd_line_len] = 0;
@@ -3915,6 +3996,12 @@ uint8_t om_get_cfg(uint8_t idx) __banked
 /* the prompt: "[confirm N] " in a window, "*" while the candidate differs */
 void om_prompt(void) __banked
 {
+#ifdef CONFIG_RX_SIM
+	if (om_trial == TRIAL_ACTIVE) {
+		print_string("[applying] ");
+		return;
+	}
+#endif
 	if (om_apply_st == E_CFGAPPLY_CONFIRM) {
 		print_string("[confirm ");
 		itoa_short(om_confirm_s);

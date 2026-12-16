@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 76
+revision = 79
 legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automatic retries"
 
 [[node]]
@@ -213,8 +213,8 @@ legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automati
   parent = "M3E"
   needs = ["M3EF", "M3EO", "M3EB", "M3EC"]
   body = "Use OM timed rollback with active path confirmation and verified outcome. Keep startup unchanged until the separate save gate passes."
-  state = "todo"
-  revision = 66
+  state = "done"
+  revision = 79
 
 [[node]]
   id = "M3EC"
