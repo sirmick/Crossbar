@@ -73,3 +73,21 @@ test-publish-delivery: all
 .PHONY: test-publish-delivery-mips
 test-publish-delivery-mips: test-compile-mips test-publish-mips
 	PUBLISH_DELIVERY_TEST=1 sh check-mips.sh
+
+.PHONY: test-apply test-apply-sanitize test-apply-mips
+APPLY_SRC = apply.c apply_test.c
+test-apply:
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o build/apply-test $(APPLY_SRC) $(LDFLAGS)
+	build/apply-test
+
+test-apply-sanitize:
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(PUBLISH_SAN) -o build/apply-test-san $(APPLY_SRC) $(LDFLAGS)
+	build/apply-test-san
+
+test-apply-mips:
+	test "$(words $(PUBLISH_TC))" = 1
+	mkdir -p build
+	$(PUBLISH_TC)/bin/mips-openwrt-linux-gcc $(CFLAGS) -o build/apply-test-mips $(APPLY_SRC)
+	qemu-mips -L $(PUBLISH_TC) build/apply-test-mips
