@@ -24,8 +24,9 @@ chooses Apply for an online, locally opted-in switch.
    undo. Report a failed undo as a fault and inhibit further changes pending
    recovery. Keep the rollback copy until the operation settles. Preserve
    ordinary local CLI access and recovery.
-5. Initially simulate save outcomes. Once shared safe save is qualified,
-   save the merged startup once after confirmation and verify readback.
+5. In the opt-in save simulation, run the existing OM save once after
+   confirmation. Write records first and the RC1 header last. Verify
+   length and CRC by readback. Never save a failed or unconfirmed trial.
    Report durable success only on that evidence. A lost result or ambiguous
    write leaves the outcome unknown. Inspect actual startup before retry.
    A successful RAM trial alone never establishes persisted state.

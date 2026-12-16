@@ -17,16 +17,25 @@ Explicit retries allow the operator to resolve uncertainty instead.
 No activation grant ledger, persistent tickets, new enrollment epochs,
 boot counters or independent forwarding overlays in the active design.
 
-## Persistence boundary
+## Persistence decision
 
-Treat [interrupted saves](recovery/replacement/README.md) as one reliability
-problem for local and managed writes. M3E RAM trials can proceed while that
-work is open. No allocation, automatic flash writes or hardware deployment.
-Both board sizes must preserve local credentials, enrollment and the last
-durable startup across interrupted saves before persistent deployment ships.
-Require compatible serial rescue images during interrupted saves, as agreed.
-Keep the loader and local recovery paths. A planned downgrade must first
-verify a clean save. Elder stays on M1.
+Use one startup configuration for local and managed changes. After a
+confirmed Apply, save running settings through the existing OM save job.
+Preserve the local binding and credentials during the merge. The
+[one-sector boot contract](../om/DESIGN.md) is accepted for M3. This
+supersedes the M3ED study as a deployment requirement. No new journal,
+flag, scratch allocation or startup format.
+
+A successful save must pass readback and survive an offline reboot.
+An interruption may lose the configuration, credentials and enrollment.
+Blank or invalid startup must boot the embedded defaults with local
+management available. This can change forwarding and require re-enrollment.
+Leave the damaged sector untouched until an explicit save. Firmware,
+loader and factory data are assumed intact. This does not guarantee
+recovery from damage to any of those regions.
+
+M3EU uses emulated NOR only. The normal images and RAM-only profiles
+retain their behavior. No physical writes or deployment. Elder stays on M1.
 
 ## Budget
 

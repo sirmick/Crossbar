@@ -1,5 +1,13 @@
 # RTLPG controller
 
+## Current decision • M3EU
+
+Use the ordinary shared startup save after a confirmed trial. The existing
+interruption behavior is accepted. Verify offline reboot after a successful
+save and boot to embedded defaults on blank or invalid startup. This
+supersedes the extra persistence requirements in the historical entries
+below. See [M3E](M3E.md#persistence-decision). Simulation only.
+
 ## M1 • One switch on Elder
 
 Build from feat/om a79acca2. Keep the forwarding configuration, management address, and local recovery path. Use a dedicated management LAN only. The M1 passkey travels in plaintext. Neither Ethernet addresses nor the token prevent observation, replay or impersonation by a LAN participant.

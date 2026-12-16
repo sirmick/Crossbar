@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 162
+revision = 167
 legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automatic retries"
 
 [[node]]
@@ -464,3 +464,45 @@ legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automati
   body = "Exercise synthetic update, conversion, reset and installer conflicts, including HTTP final page. Record where existing paths cannot establish ownership."
   state = "done"
   revision = 154
+
+[[node]]
+  id = "M3EU"
+  title = "Confirmed Apply through the existing startup save"
+  template = "step"
+  parent = "M3E"
+  needs = ["M3EX", "M3EY"]
+  body = "Owner accepted the existing single-sector power-loss behavior. No journal, counter, second saved configuration or new format. Explicit opt-in simulator profiles only. Exercise post-confirmation save and boot on both boards and transports, including factory fallback."
+  state = "todo"
+  revision = 163
+
+[[node]]
+  id = "M3EUB"
+  title = "Verify interrupted startup writes boot to baseline or defaults"
+  template = "step"
+  parent = "M3EU"
+  state = "active"
+  revision = 165
+
+[[node]]
+  id = "M3EUF"
+  title = "Use ordinary verified FL_SAVE after matched confirmation"
+  template = "step"
+  parent = "M3EU"
+  state = "active"
+  revision = 166
+
+[[node]]
+  id = "M3EUL"
+  title = "Check native Ethernet save, reboot and rollback"
+  template = "step"
+  parent = "M3EU"
+  state = "active"
+  revision = 164
+
+[[node]]
+  id = "M3EUR"
+  title = "Check routed save, reboot and rollback"
+  template = "step"
+  parent = "M3EU"
+  state = "active"
+  revision = 167
