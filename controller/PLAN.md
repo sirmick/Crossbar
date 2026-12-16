@@ -45,3 +45,39 @@ transport provides no peer authentication. Keep Elder on M1. Before M3E,
 reconcile these results with the workspace plan and review the separate
 storage and rollback proposal in [recovery/README.md](recovery/README.md).
 Measure compact board headroom before implementing a receiver.
+
+## M3E • RAM-only hostname trial, 2026-12-16 UTC
+
+Use the [explicit Apply contract](M3E-protocol.md). The earlier ledger
+experiments are archived. Publication, boot and reconnect must never
+initiate deployment. The controller keeps one outcome and requires a fresh
+settlement check after expiry. A lost confirmation result is uncertain.
+
+At d5b6f747 both compact application images passed the [serial bridge
+checks](sim_apply.md) and [receiver timing checks](M3EF.md). On each
+board the 52-byte factory-plus-hostname fixture settled 20 ms after trial
+start with immediate confirmation and restored the original name in
+60040 ms on timeout, wrong ID or wrong path. A mid-trial reset restored
+the original name. The d0c4a49d harness added a valid response delivered
+at the first expired tick. Both boards rolled back and the controller
+remained uncertain. All 12 cases passed with no observed flash jobs.
+
+| Compact board | Default free B1/B2/B3 | RX=sim free B1/B2/B3 | Dense bytes | Validation incl. staged receipt |
+|---|---|---|---:|---:|
+| KeepLink RTL8373 | 1020/987/1067 | 432/397/393 | 3783 | 7.501 s |
+| SWGT024 RTL8372 | 981/1002/1041 | 408/390/374 | 3267 | 6.553 s |
+
+Default builds exclude the simulated task, mailbox and RAM trial.
+Simulations used help on and debug off. Dense jobs had 84 B minimum
+observed unused stack and zero scheduler overruns. Ordinary unenrolled
+ticks matched idle counts. Network latency, contention and real reconnect
+remain unmeasured. Failed undo was exercised on host mocks only.
+Native, sanitized and QEMU MIPS Apply tests passed. Host OM counts were
+1329 with the trial, 1311 ordinary and 1282 without help.
+
+Next test routed receipt using M3D, explicit simulator opt-in and fresh
+isolated network namespaces. Budget separately from the serial mailbox.
+Reuse that boundary for native Ethernet. Confirm through the actual selected
+path before broadening RAM trials. Preserve the independent safe-save gate.
+No production transport, persistent configuration deployment or hardware
+acceptance yet. Elder stays on M1.

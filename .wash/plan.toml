@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 79
+revision = 84
 legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automatic retries"
 
 [[node]]
@@ -252,8 +252,8 @@ legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automati
   parent = "M3E"
   needs = ["M3EA"]
   body = "Check failure and reconnect never initiate a deployment. Keep production saves gated."
-  state = "todo"
-  revision = 66
+  state = "reported"
+  revision = 83
 
 [[node]]
   id = "M3EP"
@@ -331,3 +331,33 @@ legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automati
   body = "Fix OM event and add host regressions for success and failure. Preserve existing recovery."
   state = "done"
   revision = 45
+
+[[node]]
+  id = "M3EL"
+  title = "Local Ethernet receipt in simulation"
+  template = "step"
+  parent = "M3E"
+  needs = ["M3EN"]
+  body = "Reuse the measured receive boundary for native Ethernet block delivery. Check L2 across virtual bridge, no IP dependency, bounded repeats and wrong peer. No physical traffic."
+  state = "todo"
+  revision = 84
+
+[[node]]
+  id = "M3EN"
+  title = "Routed receiver on isolated virtual peers"
+  template = "step"
+  parent = "M3E"
+  needs = ["M3EF", "M3EC"]
+  body = "Exercise the existing M3D offer and TFTP with an explicitly triggered simulator firmware client. Verify the received bytes in RAM. No application or flash. Keep ordinary liveness and local management. Measure both banks and timing."
+  state = "todo"
+  revision = 84
+
+[[node]]
+  id = "M3EX"
+  title = "Explicit network Apply integration"
+  template = "step"
+  parent = "M3E"
+  needs = ["M3EL", "M3EI"]
+  body = "Wire one explicit Apply to eligible enrolled peers. Confirm only on fresh evidence over selected path. Exercise timeout, reconnect, failed undo and no automatic retry before considering save."
+  state = "todo"
+  revision = 84
