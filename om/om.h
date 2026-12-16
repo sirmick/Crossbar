@@ -147,6 +147,15 @@ void om_undo(void) __banked;		/* running back to the rollback copy; walk again *
 void om_settle(uint8_t r) __banked;	/* the walk is over (r: its last result): its copies queued */
 uint8_t om_copy(void) __banked;		/* the queued copies' next chunk: 1 while more */
 void om_prompt(void) __banked;		/* "[confirm N] " and "*" before "> " */
+#ifdef CONFIG_RX_SIM
+enum { TRIAL_IDLE, TRIAL_ACTIVE, TRIAL_SETTLED, TRIAL_FAULT };
+extern __xdata uint8_t om_trial;
+extern __xdata uint16_t om_deadline;
+uint8_t om_trial_begin(void) __banked;
+enum { TRIAL_REJECT, TRIAL_MORE, TRIAL_STARTED };
+uint8_t om_trial_step(void) __banked;
+#endif
+
 uint8_t om_job_start(void) __banked;	/* om_job.c: the cfg job; 0 if no slot */
 void om_job_wake(void) __banked;		/* om_job.c: confirm came */
 
