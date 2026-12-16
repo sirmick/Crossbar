@@ -91,3 +91,12 @@ test-apply-mips:
 	mkdir -p build
 	$(PUBLISH_TC)/bin/mips-openwrt-linux-gcc $(CFLAGS) -o build/apply-test-mips $(APPLY_SRC)
 	qemu-mips -L $(PUBLISH_TC) build/apply-test-mips
+
+# Host-only adapter for the serial rtlsim harness.
+build/sim-apply.so: sim_apply.c apply.c apply.h sha256.c $(PUBLISH_HEADERS)
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fPIC -shared -o $@ sim_apply.c apply.c sha256.c $(LDFLAGS)
+
+.PHONY: test-apply-bridge
+test-apply-bridge: build/sim-apply.so
+	python3 -B sim_apply.py
