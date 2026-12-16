@@ -1,8 +1,8 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 63
-legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulation, M3D integrated at e08902b8, M3E architecture review"
+revision = 66
+legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automatic retries"
 
 [[node]]
   id = "D"
@@ -165,12 +165,12 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
 
 [[node]]
   id = "M3E"
-  title = "Managed startup replacement and transport-independent receipt"
+  title = "Explicit configuration deployment"
   parent = "M3"
   needs = ["M3C", "M3D"]
-  body = "See controller/M3E.md. Preserve local ownership and last confirmed forwarding across cold boots. Native L2 and routed UDP/TFTP. Storage design review with Mick before firmware persistence. Simulation only."
+  body = "controller/M3E.md supersedes the earlier design studies. One operator action, timed rollback, no automatic retry or write on startup. Simulation only."
   state = "active"
-  revision = 3
+  revision = 66
 
 [[node]]
   id = "M3T"
@@ -208,33 +208,33 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
 
 [[node]]
   id = "M3EA"
-  title = "Managed apply, confirmation and persistence"
+  title = "Timed apply and confirmation in simulation"
   template = "step"
   parent = "M3E"
-  needs = ["M3ER", "M3EF", "M3EO", "M3ED", "M3EB"]
-  body = "Implement approved recovery design in simulation. Include interrupted save and failed undo."
+  needs = ["M3EF", "M3EO", "M3EB", "M3EC"]
+  body = "Use OM timed rollback with active path confirmation and verified outcome. Keep startup unchanged until the separate save gate passes."
   state = "todo"
-  revision = 34
+  revision = 66
 
 [[node]]
   id = "M3EC"
-  title = "Controller delivery and attempt ledger"
+  title = "One explicit Apply per operator request"
   template = "step"
   parent = "M3E"
   needs = ["M3ER"]
-  body = "C11 libc-only implementation, synthetic and QEMU gates."
-  state = "reported"
-  revision = 63
+  body = "Keep one desired and last confirmed snapshot plus current outcome. No historic tickets, grants or unattended retry. Bound ambiguous failures. C11 host and MIPS tests."
+  state = "active"
+  revision = 66
 
 [[node]]
   id = "M3EF"
-  title = "Cooperative dual transport firmware receiver"
+  title = "Bounded L2 and TFTP RAM receiver"
   template = "step"
   parent = "M3E"
   needs = ["M3ER"]
-  body = "Opt-in receipt, strict validation, timing and placement on both compact targets."
-  state = "reported"
-  revision = 61
+  body = "Isolated receipt, strict validation, exact offered bytes, real scheduler costs. No tickets or startup writes."
+  state = "active"
+  revision = 66
 
 [[node]]
   id = "M3EH"
@@ -247,13 +247,13 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
 
 [[node]]
   id = "M3EI"
-  title = "Independent review and integrated checks"
+  title = "Review explicit Apply and RAM rollback"
   template = "step"
   parent = "M3E"
-  needs = ["M3EC", "M3EA"]
-  body = "Review both transports, controller ledger, rollback and budgets before M3T."
+  needs = ["M3EA"]
+  body = "Check failure and reconnect never initiate a deployment. Keep production saves gated."
   state = "todo"
-  revision = 3
+  revision = 66
 
 [[node]]
   id = "M3EP"
@@ -304,13 +304,13 @@ legend = "RTLPG Controller • M1 bench online, M2 adopted and tested in simulat
 
 [[node]]
   id = "M3ED"
-  title = "Recovery design decision"
+  title = "Shared safe-save follow-up"
   template = "step"
   parent = "M3E"
-  needs = ["M3EJ"]
-  body = "Discuss capacity, freshness and recovery constraints with Mick before persistence implementation."
+  needs = ["M3ES"]
+  body = "Separate local and managed save reliability study. Before enabling persistent deployment, qualify interrupted saves and preserve compatible rescue. No layout selected. Independent of RAM trials."
   state = "todo"
-  revision = 34
+  revision = 66
 
 [[node]]
   id = "M3EJ"

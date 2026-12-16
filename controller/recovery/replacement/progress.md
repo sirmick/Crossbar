@@ -1,7 +1,7 @@
 # M3ES addendum • Compact UPDATE_PROGRESS after conversion
 
 Audit against 3ab3698d, with the [packed redo experiment](README.md) at
-9d4dec4d and [identity costs](identity.md) for M3EP 970c199f.
+9d4dec4d. References to M3EP identity costs below are historical (9e7ad5f7).
 
 **Conditional candidate only.** On both compact sizes an already installed,
 verified layout-2 loader normally leaves [0x7e000, 0x7f000) alone. Borrowing
