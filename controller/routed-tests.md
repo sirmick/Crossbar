@@ -180,3 +180,21 @@ Elapsed times use the simulator clock and include polling granularity.
 The daemon uses host monotonic time. This single-block static fixture
 does not qualify real-time deadlines, TFTP loss, activation,
 persistence or hardware.
+
+### First routed run
+
+Harness 279b33da with application build `v0.1.0-d2ba5a9b-routed` passed
+on both boards. Each observed one query, one RRQ and one block ACK for
+the 52-byte public RC1, then job 4 with a 96-byte merged size. The
+wrong-build request sent one more query and reached job 5 with zero
+result after 15.02 simulated seconds. Neither reconnect nor intervening
+heartbeats triggered a query. No hostname change, flash job, scheduler
+overrun or hardware timeout was observed.
+
+| Compact board | Request to job 4 | Stack left | Peak pass | Peak ctrl |
+| --- | ---: | ---: | ---: | ---: |
+| KeepLink RTL8373 | 1.30 s | 79 B | 3760 µs | 104 µs |
+| SWGT024 RTL8372 | 1.28 s | 79 B | 3760 µs | 110 µs |
+
+Polling was every 20 simulated ms during receipt. Stack and peaks cover
+the whole boot through reconnect, including UART inspection.
