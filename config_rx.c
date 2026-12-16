@@ -39,9 +39,9 @@ uint8_t cfg_rx_data(void) __banked
 	if (mode == CFG_RX_TFTP && used && cfg_rx_in.number == next - 1) {
 		if (n != used - last_start || (n && !cfg_rx_in.data))
 			return 0;
-		if (!n)
-			return 1;
-		return !memcmp(om_input + last_start, cfg_rx_in.data, n);
+		if (n && memcmp(om_input + last_start, cfg_rx_in.data, n))
+			return 0;
+		return 1;
 	}
 	if (phase != RECEIVE || cfg_rx_in.number != next)
 		return 0;

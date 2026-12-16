@@ -8,7 +8,7 @@ static DIGEST_RAM uint8_t round_no;
 static DIGEST_RAM uint32_t state[8], w[16], v[8], t,x,y;
 
 #define SHA256_SLICED
-static uint8_t next_byte(void);
+static uint32_t input_word(void);
 #include "../shared/sha256_core.h"
 
 uint8_t digest_begin(const DIGEST_RAM uint8_t *data, uint16_t size) DIGEST_CALL
@@ -37,6 +37,36 @@ static uint8_t next_byte(void)
 	return 0;
 }
 
+static uint32_t input_word(void)
+{
+	uint8_t n;
+	x = 0;
+	for (n = 4; n; --n)
+		x = (x << 8) | next_byte();
+	return x;
+}
+
+/* Keep these leaf functions separate so SDCC can overlay their
+ * 32-bit temporaries instead of reserving direct RAM per job. */
+static void add_state(void)
+{
+	uint8_t i;
+	for (i = 0; i < 8; ++i)
+		state[i] += v[i];
+}
+
+static void output_state(DIGEST_RAM uint8_t *out)
+{
+	uint8_t i;
+	for (i = 0; i < 8; ++i) {
+		uint32_t word = state[i];
+		*out++ = word >> 24;
+		*out++ = word >> 16;
+		*out++ = word >> 8;
+		*out++ = word;
+	}
+}
+
 uint8_t digest_step(DIGEST_RAM uint8_t *out) DIGEST_CALL
 {
 	uint8_t i;
@@ -51,16 +81,9 @@ uint8_t digest_step(DIGEST_RAM uint8_t *out) DIGEST_CALL
 	}
 	if (round_no != 64) return 0;
 	round_no = 0;
-	for (i = 0; i < 8; ++i)
-		state[i] += v[i];
+	add_state();
 	if (pos != end) return 0;
 	end = 0;
-	for (i = 0; i < 8; ++i) {
-		x = state[i];
-		*out++ = x >> 24;
-		*out++ = x >> 16;
-		*out++ = x >> 8;
-		*out++ = x;
-	}
+	output_state(out);
 	return 1;
 }
