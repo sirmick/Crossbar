@@ -81,3 +81,39 @@ Reuse that boundary for native Ethernet. Confirm through the actual selected
 path before broadening RAM trials. Preserve the independent safe-save gate.
 No production transport, persistent configuration deployment or hardware
 acceptance yet. Elder stays on M1.
+
+## M3E • Network receipt and explicit Ethernet RAM trial, 2026-12-16 UTC
+
+The opt-in [routed](routed-tests.md) and [native Ethernet](l2_rx_test.md)
+profiles received and strictly validated 52, 1038 and 1024 public bytes
+over fresh virtual networks. They are separate firmware builds. Ethernet
+worked through an addressless bridge with only RTLPG frames relayed.
+The simulated switches retained their factory IP settings. Neither
+receipt profile applies settings. The shared SHA implementation at
+fa05d32b passed the unchanged internal RAM gate and both network suites.
+
+Controller and firmware 07a220ed with harness 97e0d89f passed all eight
+M3EX cases. Use the M3EX commands in l2_rx_test.md. The test daemon
+requires one operator action and the test switch requires local simulator
+opt-in. Only a hostname difference is accepted. The real Ethernet response
+must match before the switch deadline. No confirmation via mailbox.
+No live management traffic, hardware, flash jobs or persistent saves.
+
+| Compact RX=l2ram | Confirm | Lost / wrong sequence | M1 expiry rollback | Free B1/B2/B3 |
+|---|---:|---:|---:|---|
+| KeepLink RTL8373 | 0.12 s | 60.12 s | 49.60 s | 186/206/192 B |
+| SWGT024 RTL8372 | 0.12 s | 60.12 s | 49.70 s | 180/178/182 B |
+
+Times are observed from the RAM trial in simulator time with polling.
+The reconnect case starts 25 seconds into the liveness period. A held
+confirmation released at 49.90 s after re-registration could not reverse
+rollback. The original firmware accepted it. Expired final GET, failed
+send and throttled registration have controller regressions. Sending a
+confirmation still provides no durable settlement evidence.
+
+Both builds disable help and debug, pass the unchanged 90/8/3 internal
+RAM baseline at 89/8/3, and leave 77 B observed stack headroom. All banks
+warn. This is one revision per fresh isolated fixture. No general managed
+apply or production deployment. Next measure the equivalent routed RAM
+trial before deciding on features. Keep shared safe save separate and
+discuss storage before allocation. Elder remains on M1.
