@@ -231,3 +231,68 @@ An observed ACK
 establishes what the switch sent. The harness does not inspect the
 daemon's internal completion state. The length check does not read
 or emit private binding bytes.
+
+## M3EY static UDP hostname trial
+
+Run one case per fresh namespace. Use a trusted native build and the
+compact **application** with its adjacent rtlplayground.map and
+sched/sched_gen.h. For split builds set BIN to the host build directory
+and image to the firmware builder's absolute application path. For an
+integrated checkout use Bash from the repository root.
+
+```bash
+set -e
+make -j4 -C controller all build/rtlpgd-routed-ram
+BIN=$PWD/controller/build
+for m in KEEPLINK_KP_9000_9XHPML_V1_2 SWGT024_V2_0_UNMANAGED; do
+    flags=(MACHINE="$m" LAYOUT=compact OM_DBG=0 OM_HELP=0 DIGEST=1 OM_STRICT=1 RX=routedram)
+    make -j4 "${flags[@]}"
+    image=$(make -s "${flags[@]}" --eval='print-app: ; @echo $(BUILDDIR)/rtlplayground-$(FILENAME_EXTENSION).bin' print-app)
+    for scenario in confirm lost wrong-seq reconnect; do
+        sudo -n unshare --net python3 -B controller/routed_ram_test.py "$image" \
+            --bin-dir "$BIN" --ram-case "$scenario"
+    done
+done
+```
+
+After static registration the harness publishes revision 1, waits for
+an acknowledged heartbeat, sends `apply 1` to the test daemon on stdin
+and waits for `armed 1`. Only then does it write job 6 once. The TAP
+relay verifies one query, offer, TFTP read of 52 public bytes and ACK.
+The 96-byte merge includes the local static binding. Both running and
+candidate must match the enrolled baseline except for the hostname.
+The relay checks the exact 61-byte APPLIED and CONFIRM bodies on the M2
+UDP endpoints, including sequence 1, revision 1, block 0 and zero key
+and reserved fields.
+
+- **confirm** forwards the response and requires job 9 and the new name
+  through 61 simulated seconds from observed job 7.
+- **lost** drops CONFIRM. **wrong-seq** changes its sequence to 2 and
+  recomputes the UDP checksum. Both require job 10 near 60 seconds.
+- **reconnect** dispatches about 25 seconds after a heartbeat ACK.
+  Hold CONFIRM and drop heartbeat ACKs until liveness expires. Pause
+  rtlsim for 1.05 host seconds before forwarding REGISTER to clear the
+  daemon throttle. Deliver the held response 200 simulated milliseconds
+  after the REGISTER ACK, inside the original confirmation window.
+  Require rollback at expiry and reject any return to job 9.
+
+All cases check online status, ACK progress, UART and live hostname,
+both OM copies, no further query or read, scheduler flash counters,
+overruns and hardware timeouts. The relay samples every 20 ms until it
+sees CONFIRM and every 100 ms thereafter. These observations establish
+simulated RAM state only. The daemon has no settlement proof. No save,
+physical link, production activation or authenticated transport.
+
+All eight split-build cases passed with firmware 8526b5a0 and native
+controller f68cee67. Times below are simulated seconds. Dispatch ends
+at observed job 7, which starts the other four intervals.
+
+| Compact board | Dispatch | Confirm | Lost / wrong sequence | Expiry rollback | Held CONFIRM release |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| KeepLink RTL8373 | 1.38 | 0.10 | 60.10 | 48.80 | 49.10 |
+| SWGT024 RTL8372 | 1.36 | 0.12 | 60.12 | 48.82 | 49.12 |
+
+The reconnect ACK gap was about 75.465 s on each board. Both reported
+79 B stack headroom and a 110 µs peak controller task. Peak pass times
+were 3809 µs and 3815 µs respectively. No flash jobs, hardware timeouts,
+scheduler overruns or automatic retries were observed.

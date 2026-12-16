@@ -1,0 +1,296 @@
+"""M3EY. Run one compact static UDP/TFTP trial under sudo -n unshare --net."""
+import argparse
+from functools import partial
+import hashlib
+import os
+from pathlib import Path
+import re
+import secrets
+import select
+import socket
+import struct
+import subprocess
+import time
+
+from l2_rx_test import arm, fixture
+from routed_rx_test import BOARDS, NAME, PHY, TFTP, Transfer, simulate, udp
+from routed_test import (ACK, CLIENT, HEARTBEAT, HERE, PORT, REGISTER, SERVER,
+                         SPORT, WIRE, check, process, provision)
+
+QUERY, REVISION, APPLIED, CONFIRM = 6, 7, 10, 11
+ENDPOINTS = socket.inet_aton(CLIENT) + socket.inet_aton(SERVER)
+
+
+def wrong_sequence(frame):
+    # Rewrite only the sequence and recompute the IPv4 UDP checksum.
+    packet = bytearray(frame)
+    struct.pack_into("!H", packet, 42 + 12, 2)
+    packet[40:42] = bytes(2)
+    pseudo = packet[26:34] + b"\0\x11" + packet[38:40]
+    length = int.from_bytes(packet[38:40], "big")
+    body = pseudo + packet[34:34 + length] + bytes(length % 2)
+    total = sum(word for word, in struct.iter_unpack("!H", body))
+    while total >> 16:
+        total = (total & 0xffff) + (total >> 16)
+    struct.pack_into("!H", packet, 40, 0xffff - total or 0xffff)
+    return bytes(packet)
+
+
+def exercise(sim, tap, d, enter, machine, image, *, bins, case):
+    sim.link(PHY, True)
+    sim.nic_capture()
+    pending = acknowledged = last_ack = None
+    requested = offered = applied = confirmed = dropped = False
+    held = None
+    dispatched = False
+
+    def job():
+        return sim.peek("sim_job", 1)[0]
+
+    def live_name():
+        return sim.peek("hostname", 24).split(b"\0", 1)[0]
+
+    def control(frame, payload, outbound):
+        nonlocal pending, acknowledged, last_ack, dropped, held
+        nonlocal requested, offered, applied, confirmed
+        check(len(payload) >= WIRE.size and payload[:11] == mac + b"RTLC\x01",
+              "bad control packet")
+        kind, seq = struct.unpack_from("!BH", payload, 11)
+        if outbound and kind in (REGISTER, HEARTBEAT):
+            if case == "reconnect" and dispatched and kind == REGISTER:
+                time.sleep(1.05)  # Clear the host ACK throttle with rtlsim stopped.
+            pending = kind, seq
+        elif not outbound and kind == ACK:
+            check(pending and pending[1] == seq, "unmatched ACK")
+            request, pending = pending[0], None
+            if case == "reconnect" and dispatched and request == HEARTBEAT:
+                dropped = True
+                return None
+            acknowledged = request
+            last_ack = sim.time()[1]
+        else:
+            check(dispatched and outbound == (kind in (QUERY, APPLIED)),
+                  "unsolicited or wrong direction")
+            header = WIRE.pack(mac, b"RTLC", 1, kind, 1,
+                               key.encode() if kind == QUERY else bytes(32), bytes(6))
+            if kind == QUERY:
+                check(job() == 2 and not requested and payload == header + target + bytes(8),
+                      "unexpected query")
+                requested = True
+            elif kind == REVISION:
+                check(requested and not offered and payload == header + target +
+                      struct.pack("!QHH", 1, len(data), TFTP) + hashlib.sha256(data).digest(),
+                      "unexpected offer")
+                offered = True
+            else:
+                transfer.complete()
+                check(kind in (APPLIED, CONFIRM) and outbound != applied and not confirmed
+                      and payload == header + struct.pack("!QB", 1, 0)
+                      and live_name() == NAME.encode(), "unexpected APPLIED or CONFIRM")
+                if outbound:
+                    applied = True
+                else:
+                    confirmed = True
+                    if case == "lost":
+                        return None
+                    if case == "reconnect":
+                        held = frame
+                        return None
+                    if case == "wrong-seq":
+                        return wrong_sequence(frame)
+        return frame
+
+    def relay(frame, outbound):
+        check(frame[12:14] != b"\x88\xb5", "unexpected Ethernet control path")
+        src, dst, payload = udp(frame)
+        if src is not None:
+            check(frame[26:34] == (ENDPOINTS if outbound else ENDPOINTS[4:] + ENDPOINTS[:4]),
+                  "wrong IPv4 endpoints")
+            if (src, dst) == ((SPORT, PORT) if outbound else (PORT, SPORT)):
+                return control(frame, payload, outbound)
+            check(offered and job() == 2, "unexpected UDP traffic")
+            if outbound and dst == TFTP:
+                check(src and transfer.client_port is None and payload == b"\0\1config.bin\0octet\0",
+                      "unexpected RRQ")
+                transfer.client_port = src
+            elif outbound:
+                transfer.forward_ack(src, dst, payload)
+            else:
+                transfer.data(src, dst, payload)
+        return frame if frame[12:14] in (b"\x08\x00", b"\x08\x06") else None
+
+    def inject(frame):
+        try:
+            taken = sim.nic_inject(PHY, frame)
+        except Exception:
+            raise RuntimeError("simulator injection failed") from None
+        check(taken, "TAP frame dropped")
+
+    def pump(ms):
+        sim.run(ms)
+        for _, port, frame in sim.nic_read():
+            if port == PHY:
+                packet = relay(frame, True)
+                if packet:
+                    os.write(tap, packet)
+        while select.select([tap], [], [], 0)[0]:
+            packet = relay(os.read(tap, 65536), False)
+            if packet:
+                inject(packet)
+
+    def cli(line=""):
+        if line:
+            try:
+                sim.uart_write(line + "\r")
+            except Exception:
+                raise RuntimeError("UART write failed") from None
+        check(sim.run_until_uart(r"\n\*?> $", max_ms=30000) is not None, "CLI timeout")
+        pump(10)
+        reply = sim.uart_text()
+        check(not line or "\nok\n" in reply, "CLI command failed")
+        return reply
+
+    def field(key):
+        match = re.search(r"^" + re.escape(key) + r" (\S+)", cli("get " + key), re.M)
+        check(match, "missing " + key)
+        return match[1]
+
+    cli()
+    mac = sim.peek("board_mac", 6)
+    original = field("sys.hostname").encode()
+    build = field("state.sys.version")
+    check(build.endswith("-routedram") and original != NAME.encode() and job() == 0,
+          "unexpected boot state")
+    device = d / "registry" / mac.hex()
+    status = d / "run" / mac.hex()
+    states = re.findall(r"^\s*(S_\w+),", (image.parent / "sched/sched_gen.h").read_text(), re.M)
+    flash = [i for i, name in enumerate(states) if name.startswith("S_FL_")]
+    check(flash, "missing flash counters")
+    base = sim.sym("sched_st_runs")[1]
+    size = sim.sym("cfg_cand")[1] - sim.sym("cfg_run")[1]
+    check(size > 0 and size == sim.sym("cfg_roll")[1] - sim.sym("cfg_cand")[1],
+          "unexpected OM layout")
+
+    def settings():
+        return sim.peek("cfg_run", size), sim.peek("cfg_cand", size)
+
+    def no_flash():
+        check(all(sim.peek(f"x:{base + 2*i}", 2) == bytes(2) for i in flash),
+              "unexpected flash job")
+
+    def unchanged():
+        check(settings() == baseline, "running or candidate changed")
+        no_flash()
+
+    def online(count, kind):
+        for _ in range(450):
+            pump(100)
+            if acknowledged == kind and status.exists() and f"checkins={count}\n" in status.read_text():
+                pump(150)
+                check(field("state.controller.status") == "online" and
+                      int(field("state.controller.acks")) == count, "missing firmware ACK")
+                return
+        raise AssertionError("missing daemon check-in")
+
+    key = secrets.token_hex(16)
+    provision(d, key.encode(), mac)
+    data = fixture(bins, device, machine, image, 52)
+    target = struct.pack("!32s32s", machine.encode(), build.encode())
+    transfer = Transfer(data, None)
+    args = [*enter, bins / "rtlpgd-routed-ram", "ctrl0", mac.hex(":"), d / "registry",
+            d / "run", SERVER, str(TFTP)]
+    with process(args, stdin=subprocess.PIPE, bufsize=0, stdout=subprocess.PIPE,
+                 stderr=subprocess.DEVNULL) as daemon:
+        check(select.select([daemon.stdout], [], [], 5)[0] and
+              daemon.stdout.readline().startswith(b"listening"), "daemon startup")
+        cli("set controller.address " + SERVER)
+        cli("set controller.passkey " + key)
+        cli("apply")
+        online(1, REGISTER)
+        baseline = settings()
+        check(all(key.encode() in cfg and socket.inet_aton(SERVER) in cfg for cfg in baseline),
+              "missing local binding in baseline")
+        subprocess.run([bins / "rtlpg-publish", d / "registry", mac.hex(":"),
+                        machine, build, "1"], check=True, timeout=5)
+        online(2, HEARTBEAT)
+        previous = last_ack
+        acknowledged = None
+        if case == "reconnect":
+            while sim.time()[1] - previous < 25_000_000:
+                pump(100)
+        check(job() == 0, "automatic receipt")
+        arm(daemon)
+        pump(100)
+        unchanged()
+        check(job() == 0 and live_name() == original, "automatic dispatch")
+        dispatched = True
+        start = sim.time()[1]
+        sim.poke("sim_job", b"\x06")
+        while sim.time()[1] - start < 15_100_000 and job() != 7:
+            pump(20)
+            check(job() in (6, 2, 7), "trial rejected")
+        trial = sim.time()[1]
+        check(job() == 7 and live_name() == NAME.encode(), "missing hostname trial")
+        transfer.complete()
+        check(int.from_bytes(sim.peek("sim_result", 2), "little") == len(data) + 44,
+              "missing static binding")
+        changed = settings()
+        name = NAME.encode()
+        check(all(cfg.count(name) == 1 and cfg.replace(name, bytes(len(name))) == old
+                  for cfg, old in zip(changed, baseline)), "unexpected OM changes")
+        no_flash()
+        terminal = 9 if case == "confirm" else 10
+        settled = released = None
+        while sim.time()[1] - trial < 61_000_000:
+            pump(100 if confirmed else 20)
+            now = sim.time()[1]
+            current = job()
+            check(current == terminal or (current == 7 and settled is None), "wrong settlement")
+            if current == terminal and settled is None:
+                settled = now - trial
+                if terminal == 10:
+                    unchanged()
+            if (case == "reconnect" and acknowledged == REGISTER and
+                    released is None and now - last_ack >= 200_000):
+                check(held and dropped and 74_000_000 <= last_ack - previous <= 82_000_000,
+                      "missing expiry or re-registration")
+                released = now - trial
+                check(released < 60_000_000, "missed original confirmation window")
+                inject(held)
+        check(confirmed and settled is not None, "missing CONFIRM or settlement")
+        if case == "reconnect":
+            check(released and 74_000_000 <= trial + settled - previous <= 82_000_000 and
+                  int(field("state.controller.acks")) == 3, "wrong expiry or reconnect")
+            print("REGISTER ACK gap us", last_ack - previous, "release us", released)
+        else:
+            check(acknowledged == HEARTBEAT and last_ack > start and
+                  int(field("state.controller.acks")) > 2, "no post-start heartbeat")
+            if terminal == 10:
+                check(59_000_000 <= settled <= 61_000_000, "wrong rollback deadline")
+        expected = name if terminal == 9 else original
+        check(field("state.controller.status") == "online" and
+              field("sys.hostname").encode() == expected and live_name() == expected and
+              settings() == (changed if terminal == 9 else baseline) and job() == terminal,
+              "wrong final state")
+        print(machine, build, case, "job", terminal, "dispatch to trial us", trial - start,
+              "trial us", settled)
+        print("stack left B", field("state.health.stack_headroom"),
+              "pass max us", field("state.sched.pass_max_us"),
+              "ctrl max us", field("state.sched.task.ctrl.max_us"))
+        no_flash()
+        check(field("state.health.hw_timeouts") == "0" and
+              sim.peek("sched_overruns", 2) == bytes(2), "timeout or overrun")
+        check(daemon.poll() is None, "daemon exited")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image", type=Path)
+    parser.add_argument("--bin-dir", type=Path, default=HERE / "build")
+    parser.add_argument("--ovs", type=Path, default=Path("/home/mick/src/ovs-rtlpg"))
+    parser.add_argument("--ram-case", required=True, choices=("confirm", "lost", "wrong-seq", "reconnect"))
+    args = parser.parse_args()
+    board = next((m for m in BOARDS if args.image.name.endswith(
+        f"-{m}-compact-digest-1-strict-rx-routedram.bin")), None)
+    check(board and args.image.name.startswith("rtlplayground-v"), "expected RX=routedram application")
+    simulate(args.image, board, args.ovs, partial(exercise, bins=args.bin_dir, case=args.ram_case))
