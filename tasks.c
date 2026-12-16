@@ -529,11 +529,11 @@ STEP(ctrl, tick)
 	return STEP_SLEEP(S_CTRL_TICK, 1000);
 }
 
-#ifdef CONFIG_RX_ROUTED
+#ifdef CONFIG_RX_NETWORK
 TASK(rxsim, fixed, once)
 STEP(rxsim, tick)
 {
-	routed_tick();
+	receipt_tick();
 	return STEP_SLEEP(S_RXSIM_TICK, 5);
 }
 #endif

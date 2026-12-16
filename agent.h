@@ -1,9 +1,11 @@
 #ifndef RTLPG_AGENT_H
 #define RTLPG_AGENT_H
 #include "shared/controller.h"
+#ifdef CONFIG_RX_NETWORK
+void receipt_tick(void) __banked;
+uint8_t receipt_ready(void) __banked;
+#endif
 #ifdef CONFIG_RX_ROUTED
-void routed_tick(void) __banked;
-uint8_t routed_ready(void) __banked;
 extern __xdata struct uip_udp_conn * __xdata transfer;
 extern __xdata uint8_t rrq_sent;
 #endif
