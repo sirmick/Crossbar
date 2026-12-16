@@ -22,7 +22,7 @@ uint64_t apply_start(struct apply *a, uint64_t revision, enum apply_path path,
                      uint64_t now, bool inspected)
 {
 	if (live(a) || a->status == APPLY_FAULT ||
-	    (a->status == APPLY_UNCERTAIN && !inspected) ||
+	    ((a->status == APPLY_EXPIRED || a->status == APPLY_UNCERTAIN) && !inspected) ||
 	    (path != APPLY_L2 && path != APPLY_IP) ||
 	    !revision || revision != a->desired.revision ||
 	    now > UINT64_MAX - APPLY_WINDOW_MS || a->id == UINT64_MAX)

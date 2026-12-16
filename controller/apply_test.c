@@ -42,11 +42,16 @@ static void exercise(enum apply_path path)
 	/* No path response, including one arriving exactly at expiry. */
 	id = apply_start(&a, 2, path, 200, false);
 	assert(id && !apply_response(&a, id, path, 60200));
+	/* Trial began five seconds after dispatch. Expiry can precede undo. */
+	assert(!apply_start(&a, 2, path, 60201, false));
+	assert(!apply_result(&a, id, path, 65200, APPLY_FAULT));
+	assert(!apply_start(&a, 2, path, 65201, false));
+	assert(!apply_start(&a, 2, APPLY_OFFLINE, 65202, true));
 	apply_tick(&a, 70000);
 	assert(a.status == APPLY_EXPIRED && a.id == id);
 
 	/* Lost confirmation or final reply. Neither implies a save. */
-	uint64_t retry = apply_start(&a, 2, path, 70000, false);
+	uint64_t retry = apply_start(&a, 2, path, 70000, true);
 	assert(retry && retry != id);
 	assert(!apply_response(&a, id, path, 70001));
 	assert(apply_response(&a, retry, path, 70002));

@@ -26,8 +26,10 @@ struct apply {
 bool apply_publish(struct apply *a, const struct publication *p);
 
 /* Sole operator entry point. Pass the selected revision and an eligible
- * path only for a current, compatible, online, opted-in peer. Otherwise
- * pass APPLY_OFFLINE. After uncertainty require actual startup inspection.
+ * path only for a compatible, online, opted-in, idle and fault-free peer.
+ * Otherwise pass APPLY_OFFLINE, even if an old response claimed success.
+ * After expiry require fresh inspection of trial settlement before retry.
+ * After uncertainty also inspect startup. A timeout cannot prove undo.
  * Checkpoint before sending. Zero means don't send. Times are monotonic ms. */
 uint64_t apply_start(struct apply *a, uint64_t revision, enum apply_path path,
                      uint64_t now, bool inspected);
