@@ -3366,6 +3366,32 @@ static void load_cmd(void)
 	job_start(J_LOAD);		/* runs to its end, its reply lost or not */
 }
 
+static inline uint8_t save_start(void)
+{
+	fl_req = FL_SAVE;
+	if (!flash_job_start())
+		return 0;
+	e_o = 0;
+	e_st = 0;
+	b_len = 0;
+	b_crc = 0;
+	bs.save = E_CFGSAVE_ERASING;
+	return 1;
+}
+
+#ifdef CONFIG_RX_SAVE_SIM
+/* Only one managed attempt per boot and no CLI save in this profile.
+ * TRIAL_SETTLED still excludes other OM users. FAILED is provisional
+ * while FL_SAVE reads back the sector, so wait for FL_DONE first. */
+uint8_t om_trial_save(void) __banked
+{
+	if (bs.save == E_CFGSAVE_IDLE && !save_start())
+		bs.save = E_CFGSAVE_FAILED;
+	if (fl_kind == FL_SAVE)
+		return 7;
+	return bs.save == E_CFGSAVE_DONE ? 12 : 13;
+}
+#elif !defined(CONFIG_RX_NETRAM)
 static void save_cmd(void)
 {
 	if (in_window())
@@ -3374,18 +3400,13 @@ static void save_cmd(void)
 		fail("apply or discard first");
 		return;
 	}
-	fl_req = FL_SAVE;
-	if (!flash_job_start()) {
+	if (!save_start()) {
 		fail("busy");
 		return;
 	}
-	e_o = 0;
-	e_st = 0;
-	b_len = 0;
-	b_crc = 0;
-	bs.save = E_CFGSAVE_ERASING;
 	job_start(J_SAVE);
 }
+#endif
 
 /*
  * The flash job's FL_PROG step: the next records into flash_buf for fl_addr,
@@ -3620,7 +3641,9 @@ uint8_t om_cmd(void) __banked
 		job_start(J_COPY);
 		break;
 	case 8:
-#ifdef CONFIG_RX_NETRAM
+#ifdef CONFIG_RX_SAVE_SIM
+		err_line("err: managed save only\n");
+#elif defined(CONFIG_RX_NETRAM)
 		err_line("err: RAM only\n");
 #else
 		save_cmd();

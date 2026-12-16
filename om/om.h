@@ -152,6 +152,9 @@ enum { TRIAL_IDLE, TRIAL_ACTIVE, TRIAL_SETTLED, TRIAL_FAULT };
 extern __xdata uint8_t om_trial;
 #ifdef CONFIG_RX_NETRAM
 extern __xdata uint8_t om_trial_lost;
+#ifdef CONFIG_RX_SAVE_SIM
+uint8_t om_trial_save(void) __banked; /* sim_job: 7 pending, 12 verified, 13 failed */
+#endif
 #endif
 extern __xdata uint16_t om_deadline;
 uint8_t om_trial_begin(void) __banked;
