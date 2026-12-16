@@ -149,10 +149,14 @@ class Replacement(unittest.TestCase):
         self.assertEqual(COMPACT['UPLOAD_START'] + 0x4000, 0x44000)
         for size in BOARDS:
             old, new, _, factory = records(BOARDS[size])
-            for address in (0x44000, COMPACT['LDR_STAGE'], BASE[LARGE]):
+            # Test packed redo at both proposed addresses alongside the earlier
+            # two-sector counterexamples in staging and upper flash.
+            packed = HOME - SECTOR if size == SMALL else BASE[LARGE]
+            for address, sectors in ((packed, 1), (0x44000, 2),
+                                     (COMPACT['LDR_STAGE'], 2), (BASE[LARGE], 2)):
                 if address >= size:
                     continue
-                j = Journal(size, address, 2)
+                j = Journal(size, address, sectors)
                 flash = initial(j, old)
                 for step in j.replace(flash, new):
                     step.apply(flash)

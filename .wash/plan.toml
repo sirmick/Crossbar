@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 150
+revision = 154
 legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automatic retries"
 
 [[node]]
@@ -445,7 +445,7 @@ legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automati
   parent = "M3ED"
   body = "Simulate legacy progress exclusion on 512 KiB and reserved upper scratch on 2 MiB. Check old or new through every cut and zero writes on unknown ownership."
   state = "active"
-  revision = 148
+  revision = 153
 
 [[node]]
   id = "M3EDS"
@@ -462,5 +462,5 @@ legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automati
   template = "step"
   parent = "M3ED"
   body = "Exercise synthetic update, conversion, reset and installer conflicts, including HTTP final page. Record where existing paths cannot establish ownership."
-  state = "active"
-  revision = 149
+  state = "done"
+  revision = 154
