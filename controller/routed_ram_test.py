@@ -1,5 +1,6 @@
 """M3EY. Run one compact static UDP/TFTP trial under sudo -n unshare --net."""
 import argparse
+from contextlib import ExitStack
 from functools import partial
 import hashlib
 import os
@@ -7,6 +8,7 @@ from pathlib import Path
 import re
 import secrets
 import select
+import signal
 import socket
 import struct
 import subprocess
@@ -43,6 +45,7 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case):
     requested = offered = applied = confirmed = dropped = False
     held = None
     dispatched = False
+    paused = False
 
     def job():
         return sim.peek("sim_job", 1)[0]
@@ -101,6 +104,7 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case):
         return frame
 
     def relay(frame, outbound):
+        nonlocal paused
         check(frame[12:14] != b"\x88\xb5", "unexpected Ethernet control path")
         src, dst, payload = udp(frame)
         if src is not None:
@@ -115,6 +119,15 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case):
                 transfer.client_port = src
             elif outbound:
                 transfer.forward_ack(src, dst, payload)
+                if case == "queued-ack":
+                    # Single DATA block. Stop only the nsenter -F daemon before
+                    # the relay writes the validated final ACK to the TAP.
+                    transfer.complete()
+                    resume.callback(daemon.send_signal, signal.SIGCONT)
+                    daemon.send_signal(signal.SIGSTOP)
+                    _, status = os.waitpid(daemon.pid, os.WUNTRACED)
+                    check(os.WIFSTOPPED(status), "daemon did not stop")
+                    paused = True
             else:
                 transfer.data(src, dst, payload)
         return frame if frame[12:14] in (b"\x08\x00", b"\x08\x06") else None
@@ -127,12 +140,19 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case):
         check(taken, "TAP frame dropped")
 
     def pump(ms):
+        nonlocal paused
         sim.run(ms)
         for _, port, frame in sim.nic_read():
             if port == PHY:
                 packet = relay(frame, True)
                 if packet:
                     os.write(tap, packet)
+                    if paused and applied:
+                        # Let both datagrams reach their separate UDP queues
+                        # before the daemon processes either socket.
+                        time.sleep(.05)
+                        resume.close()
+                        paused = False
         while select.select([tap], [], [], 0)[0]:
             packet = relay(os.read(tap, 65536), False)
             if packet:
@@ -200,7 +220,7 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case):
     args = [*enter, bins / "rtlpgd-routed-ram", "ctrl0", mac.hex(":"), d / "registry",
             d / "run", SERVER, str(TFTP)]
     with process(args, stdin=subprocess.PIPE, bufsize=0, stdout=subprocess.PIPE,
-                 stderr=subprocess.DEVNULL) as daemon:
+                 stderr=subprocess.DEVNULL) as daemon, ExitStack() as resume:
         check(select.select([daemon.stdout], [], [], 5)[0] and
               daemon.stdout.readline().startswith(b"listening"), "daemon startup")
         cli("set controller.address " + SERVER)
@@ -239,12 +259,14 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case):
         check(all(cfg.count(name) == 1 and cfg.replace(name, bytes(len(name))) == old
                   for cfg, old in zip(changed, baseline)), "unexpected OM changes")
         no_flash()
-        terminal = 9 if case == "confirm" else 10
+        terminal = 9 if case in ("confirm", "queued-ack") else 10
         settled = released = None
         while sim.time()[1] - trial < 61_000_000:
             pump(100 if confirmed else 20)
             now = sim.time()[1]
             current = job()
+            if case == "queued-ack" and current == 10 and applied and not confirmed:
+                raise AssertionError("rollback without CONFIRM after queued ACK and APPLIED")
             check(current == terminal or (current == 7 and settled is None), "wrong settlement")
             if current == terminal and settled is None:
                 settled = now - trial
@@ -288,7 +310,8 @@ if __name__ == "__main__":
     parser.add_argument("image", type=Path)
     parser.add_argument("--bin-dir", type=Path, default=HERE / "build")
     parser.add_argument("--ovs", type=Path, default=Path("/home/mick/src/ovs-rtlpg"))
-    parser.add_argument("--ram-case", required=True, choices=("confirm", "lost", "wrong-seq", "reconnect"))
+    parser.add_argument("--ram-case", required=True,
+                        choices=("confirm", "queued-ack", "lost", "wrong-seq", "reconnect"))
     args = parser.parse_args()
     board = next((m for m in BOARDS if args.image.name.endswith(
         f"-{m}-compact-digest-1-strict-rx-routedram.bin")), None)

@@ -248,7 +248,7 @@ for m in KEEPLINK_KP_9000_9XHPML_V1_2 SWGT024_V2_0_UNMANAGED; do
     flags=(MACHINE="$m" LAYOUT=compact OM_DBG=0 OM_HELP=0 DIGEST=1 OM_STRICT=1 RX=routedram)
     make -j4 "${flags[@]}"
     image=$(make -s "${flags[@]}" --eval='print-app: ; @echo $(BUILDDIR)/rtlplayground-$(FILENAME_EXTENSION).bin' print-app)
-    for scenario in confirm lost wrong-seq reconnect; do
+    for scenario in confirm queued-ack lost wrong-seq reconnect; do
         sudo -n unshare --net python3 -B controller/routed_ram_test.py "$image" \
             --bin-dir "$BIN" --ram-case "$scenario"
     done
@@ -267,6 +267,12 @@ and reserved fields.
 
 - **confirm** forwards the response and requires job 9 and the new name
   through 61 simulated seconds from observed job 7.
+- **queued-ack** stops only the test daemon with SIGSTOP after DATA.
+  The relay waits for the stop before forwarding the verified final ACK,
+  forwards the switch's APPLIED on the control socket, then waits 50 host
+  milliseconds before SIGCONT so both datagrams can queue. Cleanup also
+  resumes the daemon on failure. Require the same result as **confirm**
+  without retransmitting either message.
 - **lost** drops CONFIRM. **wrong-seq** changes its sequence to 2 and
   recomputes the UDP checksum. Both require job 10 near 60 seconds.
 - **reconnect** dispatches about 25 seconds after a heartbeat ACK.
@@ -283,8 +289,8 @@ sees CONFIRM and every 100 ms thereafter. These observations establish
 simulated RAM state only. The daemon has no settlement proof. No save,
 physical link, production activation or authenticated transport.
 
-All eight split-build cases passed with firmware 8526b5a0 and native
-controller f68cee67. Times below are simulated seconds. Dispatch ends
+The original four cases per board passed with firmware 8526b5a0 and
+native controller f68cee67. Times below are simulated seconds. Dispatch ends
 at observed job 7, which starts the other four intervals.
 
 | Compact board | Dispatch | Confirm | Lost / wrong sequence | Expiry rollback | Held CONFIRM release |
@@ -296,3 +302,13 @@ The reconnect ACK gap was about 75.465 s on each board. Both reported
 79 B stack headroom and a 110 µs peak controller task. Peak pass times
 were 3809 µs and 3815 µs respectively. No flash jobs, hardware timeouts,
 scheduler overruns or automatic retries were observed.
+
+### Queued final ACK regression
+
+With firmware 8526b5a0 and daemon f68cee67, both boards sent the final
+ACK and APPLIED in order but saw no CONFIRM and reached job 10. The
+two UDP sockets can be readable in the same poll. Daemon a04f7401
+checks the ready transfer socket before deciding APPLIED. All ten
+cases passed with that native build. Queued confirmation reached job 9
+at 100 ms on KeepLink and 120 ms on SWGT024, measured from job 7.
+The four original cases per board retained the timings above.
