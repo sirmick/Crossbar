@@ -1621,7 +1621,7 @@ static void next_instance(void)
 __xdata uint8_t om_apply_st, om_confirm_s, om_confirmed, om_dirty, om_cut, om_full;
 #ifdef CONFIG_RX_SIM
 __xdata uint8_t om_trial;
-#ifdef CONFIG_RX_L2RAM
+#ifdef CONFIG_RX_NETRAM
 /* Only the first local apply after an unbound boot may qualify. The
  * instance walk invalidates it on any change outside the M1 binding. */
 static __xdata uint8_t enrollment_only;
@@ -1727,7 +1727,7 @@ uint8_t om_apply_next(void) __banked
 		return OM_A_MORE;
 	if (om_apply_st == E_CFGAPPLY_UNDO)
 		om_pend++;		/* the candidate keeps what is undone */
-#ifdef CONFIG_RX_L2RAM
+#ifdef CONFIG_RX_NETRAM
 	if (a_o != O_CFG_CONTROLLER)
 		enrollment_only = 0;
 #endif
@@ -1827,7 +1827,7 @@ uint8_t receipt_ready(void) __banked
 uint8_t om_trial_begin(void) __banked
 {
 	if (om_trial || om_booting || cli_job || om_busy() || om_pend ||
-#ifdef CONFIG_RX_L2RAM
+#ifdef CONFIG_RX_NETRAM
 	    !enrollment_only || om_apply_st != E_CFGAPPLY_DONE
 #else
 	    /* Blank startup boots the embedded factory config dirty. Only
@@ -1908,7 +1908,7 @@ static void apply_go(void)		/* the checks passed: hand the candidate to the cfg 
 		j_hit = JH_ERR;
 		return;
 	}
-#ifdef CONFIG_RX_L2RAM
+#ifdef CONFIG_RX_NETRAM
 	/* Separate branches avoid a bit-addressable SDCC temporary. */
 	enrollment_only = 0;
 	if (om_apply_st == E_CFGAPPLY_IDLE && !cfg_run.controller.passkey[0])
@@ -3620,7 +3620,7 @@ uint8_t om_cmd(void) __banked
 		job_start(J_COPY);
 		break;
 	case 8:
-#ifdef CONFIG_RX_L2RAM
+#ifdef CONFIG_RX_NETRAM
 		err_line("err: RAM only\n");
 #else
 		save_cmd();
