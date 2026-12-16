@@ -120,3 +120,12 @@ The relay checks APPLIED and CONFIRM against sequence 1 and revision 1.
 Check UART readback and scheduler flash counters independently of the
 daemon. Sending CONFIRM gives the daemon no proof of settlement. No
 persistence, physical switch or production activation is exercised.
+
+With harness 745a9eda, native host 4e04077e and compact applications
+f7b088b5, all six isolated cases passed. Both KeepLink RTL8373 and
+SWGT024 RTL8372 reached job 9 at the 120 ms observation and job 10
+at 60.12 s in both rollback cases. Times start at observed job 7 and
+include 100 ms polling after CONFIRM. Both boards reported 79 B stack
+headroom, no scheduler overruns, no hardware timeouts and no observed
+flash jobs. Peak scheduler pass times were 3741 and 3864 µs respectively,
+with a peak controller task time of 221 µs on both.
