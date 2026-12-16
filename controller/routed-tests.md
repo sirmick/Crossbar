@@ -137,3 +137,46 @@ replaces a publication mid-transfer, queues another read at completion and
 revokes the registry entry. No physical switch or flash image is involved.
 The separate `test-delivery` target uses a stub reader and checks expiry
 against real timers.
+
+## M3EN routed RAM receipt
+
+Use the native M3D tools and a trusted local rtlsim checkout with control
+socket support. Run in Bash from the repository root after integrating
+the routed firmware. Each invocation requires a fresh network namespace.
+
+```bash
+set -e
+OVS=/home/mick/src/ovs-rtlpg
+make -j4 -C controller all
+for m in KEEPLINK_KP_9000_9XHPML_V1_2 SWGT024_V2_0_UNMANAGED; do
+    flags=(MACHINE="$m" LAYOUT=compact OM_DBG=0 OM_HELP=1 DIGEST=1 OM_STRICT=1 RX=routed)
+    make -j4 "${flags[@]}"
+    image=$(make -s "${flags[@]}" --eval='print-app: ; @echo $(BUILDDIR)/rtlplayground-$(FILENAME_EXTENSION).bin' print-app)
+    sudo -n unshare --net python3 -B controller/routed_rx_test.py "$image" --ovs "$OVS"
+done
+```
+
+Keep the application, rtlplayground.map and sched/sched_gen.h together.
+The harness checks for loopback alone and a different namespace from PID 1
+before setting up the router. Control mode excludes `--nic`, so Python
+relays physical port 4 on either simulated board to tap0. The real daemon runs beyond the veth
+in the second namespace. The simulator has no flash backing file.
+
+The private static registry uses the simulated board MAC and a disposable
+key. The only local CLI apply establishes the M2 endpoint in RAM. No save.
+The fixture checks the three config.txt management settings against the
+application's compact factory RC1 and publishes them plus a hostname.
+Boot, registration and an idle heartbeat must leave receipt idle. Only
+a local write of 1 to sim_job requests the revision. Expect busy (2),
+then validated (4), a TFTP ACK and public om_input bytes identical to
+rtlpg-compile output. The merged size must include local state and fit
+4096 bytes. A second explicit request against a mismatched build must
+fail (5) without a TFTP read. Republish a matching target and withhold
+control traffic for 80 simulated seconds. Require offline status followed
+by reconnection without another query. Check subsequent heartbeats, sampled live
+and CLI hostnames, flash task counters, hardware timeouts and overruns.
+
+Elapsed times use the simulator clock and include polling granularity.
+The daemon uses host monotonic time. This single-block static fixture
+does not qualify real-time deadlines, TFTP loss, activation,
+persistence or hardware.
