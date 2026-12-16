@@ -27,7 +27,7 @@ sources. No firmware build or link.
 )
 ```
 
-Both host tests passed. The warning filter covers existing schema reads.
+All three host tests passed. The warning filter covers existing schema reads.
 The .rel sizes are hexadecimal. Counts below are decimal bytes excluding
 the shared register bank 0 declaration.
 
@@ -93,3 +93,22 @@ compatible rescue enforcement, actual I/O (addresses, page splitting,
 polling, timeouts, readback buffers and comparisons), scheduling and
 result reporting. No transaction history or durable proof of success
 after a lost reply. Next budget those functions before selecting features.
+
+## Additional placement and lost completion checks
+
+The integration check repeated the object build above and copied the
+original .rel and .asm inputs for each 8526b5a0 compact RAM trial to
+temporary directories. Append redo.rel before the -- separator on each
+tools/place_banks.py invocation. Preserve input order and relative paths.
+The existing placer fits the object in Ethernet bank 3 on KeepLink
+(155/148/133 free) and bank 2 on SWGT024 (148/109/135 free). Neither
+routed profile fits. This is placement only. There is no caller, link,
+boot recovery or driver cost in these results.
+
+The lost-completion test programs the final zero marker, then reports
+ERROR instead of success. The sequencer latches FAULT and refuses another
+save. Home still contains the old record. The independent Python oracle
+selects the committed new record and completes verified recovery on both
+synthetic sizes. The C probe itself does not implement recovery. Ordinary
+identical saves still erase home in the sequencer. Account for that wear
+or skip identical writes after verified comparison in a future design.

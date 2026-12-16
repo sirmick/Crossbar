@@ -41,7 +41,7 @@ void fresh_fixture(void) { phase = IDLE; }
         cls.offset = c.c_uint16.in_dll(cls.mock, "redo_offset")
         cls.fixtures = {size: records(board) for size, board in BOARDS.items()}
 
-    def run_save(self, size, old, new, fail=None, dirty=False):
+    def run_save(self, size, old, new, fail=None, dirty=False, lost_marker=False):
         j = Journal(size, 0x7e000 if size == SMALL else 0x100000, 1)
         flash = initial(j, old)
         if dirty:
@@ -85,12 +85,23 @@ void fresh_fixture(void) { phase = IDLE; }
                 if op == MARK and result == OK:
                     self.assertTrue(flash[addr] == packed + b'\x00')
                 self.assertTrue(j.startup(flash) == expected)
+                if lost_marker and op == MARK:
+                    # The byte reached NOR, but the caller lost completion.
+                    self.assertEqual(result, OK)
+                    self.assertTrue(flash[HOME] == initial(j, old)[HOME])
+                    self.assertEqual((step(ERROR), step(OK), begin(len(new), 1)),
+                                     (FAULT, FAULT, 0))
+                    self.assertTrue(j.startup(flash) == target)
+                    for write in j.recover(flash):
+                        write.apply(flash)
+                    self.assertTrue(flash == initial(j, new))
+                    return
                 phase = step(result)
                 if result == ERROR:
                     self.assertTrue(op == fail or (dirty and op == CHECK_EMPTY and pos == 4032))
                     self.assertEqual((phase, step(OK), begin(len(new), 1)), (FAULT, FAULT, 0))
                     return
-        self.assertFalse(dirty or fail)
+        self.assertFalse(dirty or fail or lost_marker)
         self.assertTrue(flash == initial(j, new))
         self.assertEqual((phase, step(OK)), (DONE, DONE))
 
@@ -100,6 +111,12 @@ void fresh_fixture(void) { phase = IDLE; }
             for before, after in ((old, new), (new, released), (released, reset),
                                   (reset, b'\x00RC1' + b'x' * 4059)):
                 self.run_save(size, before, after)
+
+    def test_lost_marker_completion(self):
+        for size, (old, new, _, _) in self.fixtures.items():
+            with self.subTest(size=size):
+                self.mock.fresh_fixture()
+                self.run_save(size, old, new, lost_marker=True)
 
     def test_refusals(self):
         self.mock.fresh_fixture()
