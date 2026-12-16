@@ -365,3 +365,21 @@ is offline. No CLI apply or save is issued after reset.
 This exercises a completed ordinary single-sector save. Blank or corrupt
 startup can still fall back to factory defaults. The test provides no
 power-loss, hardware or authenticated delivery evidence.
+
+### Routed simulation results
+
+Harness 5360aee9 with native tools from 5762dbb3 passed all ten cases
+on save firmware 12540205 and all ten volatile cases on 5762dbb3.
+Times below are relative to observed job 7 in the save profile.
+
+| Board | Confirm / queued ACK to job 12 | Lost / wrong sequence to job 10 | Reconnect to job 10 | Peak pass during successful case |
+| --- | ---: | ---: | ---: | ---: |
+| KeepLink RTL8373 | 78 ms | 60.10 s | 48.80 s | 46,043 µs |
+| SWGT024 RTL8372 | 88 ms | 60.12 s | 48.82 s | 31,064 µs |
+
+All four successful cases preserved both OM copies and the static binding
+after offline reset. Each recorded one save before reset and no flash
+steps on reboot. All six rollback cases recorded zero flash steps. Both
+boards reported 79 bytes of stack headroom before reset. The KeepLink
+peak leaves under 4 ms to the 50 ms scheduler threshold in this fixture.
+No concurrent HTTP load or injected save error was tested here.
