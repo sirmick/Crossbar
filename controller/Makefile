@@ -18,6 +18,11 @@ build/rtlpgd-ram: $(DAEMON_SRC) delivery.h ../shared/l2_config.h $(PUBLISH_HEADE
 	mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DSIM_L2_RAM -o $@ $(DAEMON_SRC) apply.c $(LDFLAGS)
 
+# Isolated M3EY simulator only.
+build/rtlpgd-routed-ram: $(DAEMON_SRC) delivery.h ../shared/l2_config.h $(PUBLISH_HEADERS) apply.c apply.h
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DSIM_ROUTED_RAM -o $@ $(DAEMON_SRC) apply.c $(LDFLAGS)
+
 .PHONY: test-l2-ram
 test-l2-ram: build/rtlpgd-ram
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DSIM_L2_RAM -o build/l2-ram-test $(L2_TEST_SRC) apply.c $(LDFLAGS)
@@ -123,3 +128,22 @@ test-l2-mips:
 	mkdir -p build
 	$(PUBLISH_TC)/bin/mips-openwrt-linux-gcc $(CFLAGS) -o build/l2-test-mips $(L2_TEST_SRC)
 	qemu-mips -L $(PUBLISH_TC) build/l2-test-mips
+
+ROUTED_RAM_TEST = -DSIM_ROUTED_RAM routed_ram_test.c delivery.c tftp.c $(PUBLISH_READER) apply.c \
+	-Wl,--wrap=socket,--wrap=setsockopt,--wrap=bind,--wrap=recvfrom,--wrap=sendto
+.PHONY: test-routed-ram test-routed-ram-sanitize test-routed-ram-mips
+test-routed-ram: build/rtlpgd-routed-ram
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o build/routed-ram-test $(ROUTED_RAM_TEST) $(LDFLAGS)
+	build/routed-ram-test
+
+test-routed-ram-sanitize:
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(PUBLISH_SAN) -o build/routed-ram-test-san $(ROUTED_RAM_TEST)
+	build/routed-ram-test-san
+
+test-routed-ram-mips:
+	test "$(words $(PUBLISH_TC))" = 1
+	mkdir -p build
+	$(PUBLISH_TC)/bin/mips-openwrt-linux-gcc $(CFLAGS) -DSIM_ROUTED_RAM -o build/rtlpgd-routed-ram-mips $(DAEMON_SRC) apply.c
+	$(PUBLISH_TC)/bin/mips-openwrt-linux-gcc $(CFLAGS) -o build/routed-ram-test-mips $(ROUTED_RAM_TEST)
+	qemu-mips -L $(PUBLISH_TC) build/routed-ram-test-mips

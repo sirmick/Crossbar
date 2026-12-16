@@ -67,9 +67,10 @@ static int eligible(struct delivery *d, uint64_t now)
 void delivery_checkin(struct delivery *d, struct in_addr peer, const uint8_t *identity,
                       int provisioned, uint64_t expires)
 {
-	if (peer.s_addr!=d->peer.s_addr || milliseconds()>=d->expires) stop(d);
-#ifdef SIM_L2_RAM
-	if (!expires || milliseconds()>=d->expires) apply_interrupt(&d->trial);
+	int changed=peer.s_addr!=d->peer.s_addr || milliseconds()>=d->expires;
+	if (changed) stop(d);
+#ifdef SIM_RAM
+	if (!expires || changed) apply_interrupt(&d->trial);
 #endif
 	d->peer=peer;
 	d->identity=identity;
@@ -104,6 +105,10 @@ static struct rc_revision offer(const struct delivery *d, const struct rc_query 
 	return reply;
 }
 
+#ifdef SIM_ROUTED_RAM
+static bool pending(struct delivery *d);
+#endif
+
 void delivery_query(struct delivery *d, int udp, const struct sockaddr_in *source,
                     const struct rc_query *q)
 {
@@ -114,15 +119,22 @@ void delivery_query(struct delivery *d, int udp, const struct sockaddr_in *sourc
 	    source->sin_addr.s_addr!=d->peer.s_addr || !RC_VALID(p) ||
 	    p->kind!=RC_QUERY || memcmp(p->key,d->key,RC_KEY) ||
 	    memcmp(p->reserved,d->identity,6)) return;
+#ifdef SIM_ROUTED_RAM
+	if (source->sin_port!=htons(RC_CLIENT_PORT) || memcmp(q->control.mac,d->mac,6) ||
+	    d->expected.control.p.kind || p->seq[0] || p->seq[1]!=1 ||
+	    memcmp(q->revision,(uint8_t[8]){0},8) || !pending(d)) return;
+#endif
 	d->next_query=now+1000;
 	if (!d->service && !eligible(d,now)) return;
 
 	uint64_t revision=0;
 	for (unsigned i=0;i<8;i++) revision=(revision<<8)|q->revision[i];
 	struct publication *pub=&d->snapshot;
+#ifndef SIM_ROUTED_RAM
 	/* Repeated offers share the original deadline and transfer. */
 	if (!current(d,now) && (!d->expires ||
 	    publication_load(d->dir,d->mac,d->key,0,pub))) return;
+#endif
 	if (revision>=pub->revision || memcmp(q->machine,pub->machine,RC_MACHINE_LEN) ||
 	    memcmp(q->build,pub->build,RC_BUILD_LEN)) {
 		stop(d);
@@ -135,6 +147,11 @@ void delivery_query(struct delivery *d, int udp, const struct sockaddr_in *sourc
 	}
 	if (!current(d,milliseconds())) return;
 	struct rc_revision reply=offer(d,q);
+#ifdef SIM_ROUTED_RAM
+	d->expected.control=reply.offer.control;
+	d->expected.control.p.kind=SIM_APPLIED;
+	memcpy(d->expected.revision,reply.offer.revision,8);
+#endif
 	if (sendto(udp,&reply,sizeof reply,0,(const void *)source,sizeof *source)!=sizeof reply)
 		stop(d);
 }
@@ -152,13 +169,13 @@ int delivery_prepare(struct delivery *d, struct pollfd slots[2])
 	return timeout;
 }
 
-#ifdef SIM_L2_RAM
-/* The caller already checked the Ethernet endpoints. An eligible peer
+#ifdef SIM_RAM
+/* The caller already checked the transport and MAC. An eligible peer
  * re-registering invalidates the trial even when its ACK is throttled. */
 bool delivery_m1_reply(struct delivery *d, const struct rc_packet *p, bool throttled)
 {
 	if (!RC_VALID(p)) return false;
-	if (d->l2 && d->expires && p->kind==RC_REGISTER &&
+	if (d->expires && p->kind==RC_REGISTER &&
 	    !memcmp(p->key,d->key,RC_KEY) && !memcmp(p->reserved,(uint8_t[6]){0},6)) {
 		d->expires=0;
 		stop(d);
@@ -175,16 +192,25 @@ void delivery_send_failed(struct delivery *d)
 	apply_interrupt(&d->trial);
 }
 
+static bool trial_path(const struct delivery *d)
+{
+#ifdef SIM_ROUTED_RAM
+	return !d->l2 && d->port && d->provisioned;
+#else
+	return d->l2 && !d->port;
+#endif
+}
+
 /* One fresh fixture per operator action. Never reload the target on QUERY. */
 bool delivery_arm(struct delivery *d)
 {
-	if (!d->l2 || d->port || d->trial.id || !eligible(d,milliseconds()) ||
-	    publication_load(d->dir,d->mac,d->key,1,&d->snapshot) ||
+	if (!trial_path(d) || d->trial.id || !eligible(d,milliseconds()) ||
+	    publication_load(d->dir,d->mac,d->key,d->l2,&d->snapshot) ||
 	    d->snapshot.revision!=1 || !eligible(d,milliseconds()) ||
 	    !publication_current(d->dir,&d->snapshot)) return false;
 	uint64_t now=milliseconds();
 	return now<d->expires && apply_publish(&d->trial,&d->snapshot) &&
-	       apply_start(&d->trial,1,APPLY_L2,now,false)==1;
+	       apply_start(&d->trial,1,d->l2 ? APPLY_L2 : APPLY_IP,now,false)==1;
 }
 
 static bool pending(struct delivery *d)
@@ -192,8 +218,11 @@ static bool pending(struct delivery *d)
 	struct apply *a=&d->trial;
 	uint64_t now=milliseconds();
 	apply_tick(a,now);
-	if (a->status!=APPLY_PENDING) return false;
-	if (d->l2 && !d->port && eligible(d,now) &&
+	if (a->status!=APPLY_PENDING) {
+		stop(d);
+		return false;
+	}
+	if (trial_path(d) && eligible(d,now) &&
 	    publication_current(d->dir,&a->desired)) {
 		now=milliseconds();
 		apply_tick(a,now);
@@ -204,6 +233,25 @@ static bool pending(struct delivery *d)
 	return false;
 }
 
+#ifdef SIM_ROUTED_RAM
+void delivery_applied(struct delivery *d, int udp, const struct sockaddr_in *source,
+                      const void *payload, bool transfer_ready)
+{
+	if (source->sin_addr.s_addr!=d->peer.s_addr ||
+	    source->sin_port!=htons(RC_CLIENT_PORT) ||
+	    memcmp(payload,&d->expected,sizeof d->expected)) return;
+	/* APPLIED is sent once. Consume at most one transfer datagram already
+	 * ready at this poll, then decide immediately even if the ACK is absent. */
+	if (transfer_ready && d->service) delivery_step(d);
+	if (!d->transferred || !pending(d) ||
+	    !apply_response(&d->trial,d->expected.control.p.seq[1],APPLY_IP,milliseconds()))
+		return;
+	struct rc_l2_get reply=d->expected;
+	reply.control.p.kind=SIM_CONFIRM;
+	if (sendto(udp,&reply,sizeof reply,0,(const void *)source,sizeof *source)!=sizeof reply)
+		delivery_send_failed(d);
+}
+#else
 /* The transfer can close before the independent Apply deadline. Only
  * a complete sequence of DATA replies can precede APPLIED. */
 static size_t confirm(struct delivery *d, const void *payload, union l2_reply *reply)
@@ -221,10 +269,11 @@ static size_t confirm(struct delivery *d, const void *payload, union l2_reply *r
 	return sizeof applied;
 }
 #endif
+#endif
 
 void delivery_step(struct delivery *d)
 {
-#ifdef SIM_L2_RAM
+#ifdef SIM_RAM
 	if (!pending(d)) return;
 #endif
 	if (!d->deadline || !current(d,milliseconds()) || d->l2) return;
@@ -232,8 +281,15 @@ void delivery_step(struct delivery *d)
 	uint64_t now=milliseconds();
 	int active=tftp_prepare(d->service,slots,now)>=0;
 	/* Release the listener on completion, client error or retry exhaustion. */
-	if (now>=d->expires || now>=d->deadline || tftp_step(d->service,now)<0 ||
-	    (active && tftp_prepare(d->service,slots,now)<0)) stop(d);
+	if (now>=d->expires || now>=d->deadline) {
+		stop(d);
+		return;
+	}
+	int result=tftp_step(d->service,now);
+#ifdef SIM_ROUTED_RAM
+	d->transferred=result==1;
+#endif
+	if (result || (active && tftp_prepare(d->service,slots,now)<0)) stop(d);
 }
 
 /* rtlpgd checks both Ethernet addresses on its interface-bound socket.

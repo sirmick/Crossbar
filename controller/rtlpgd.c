@@ -211,6 +211,8 @@ int main(int argc,char **argv)
 	if (l2 && argc!=6) return 2;
 #ifdef SIM_L2_RAM
 	if (!l2) return 2;
+#elif defined(SIM_ROUTED_RAM)
+	if (argc!=7) return 2;
 #endif
 	unsigned long port=0;
 	if (argc==7) {
@@ -253,6 +255,9 @@ int main(int argc,char **argv)
 		fprintf(stderr,"expected explicit L2 enrollment or new registry\n");
 		return 1;
 	}
+#ifdef SIM_ROUTED_RAM
+	if (mode!=STATIC_UDP) return 2;
+#endif
 	if (owned && mode==UNBOUND) mode=L2; /* Existing M1 registry. */
 	uint8_t controller[6]={0};
 	int udp=-1;
@@ -271,11 +276,15 @@ int main(int argc,char **argv)
 		.sll_ifindex=(int)if_nametoindex(argv[1]),.sll_halen=6};
 	if (!addr.sll_ifindex || bind(s,(void*)&addr,sizeof addr)) die("bind");
 	memcpy(addr.sll_addr,peer,6);
-	struct pollfd poller[4]={{.fd=s,.events=POLLIN},{.fd=udp,.events=POLLIN}};
-#ifdef SIM_L2_RAM
-	/* No UDP socket in this build. Consume at most one bounded line,
-	 * without blocking the heartbeat loop on a partial command. */
-	poller[1].fd=STDIN_FILENO;
+	struct pollfd poller[]={
+		{.fd=s,.events=POLLIN},{.fd=udp,.events=POLLIN},
+		{.fd=-1},{.fd=-1}, /* TFTP */
+#ifdef SIM_RAM
+		{.fd=STDIN_FILENO,.events=POLLIN},
+#endif
+	};
+#ifdef SIM_RAM
+	/* Consume one bounded line without blocking on a partial command. */
 	char command[sizeof "apply 1"];
 	size_t used=0;
 #endif
@@ -296,23 +305,22 @@ int main(int argc,char **argv)
 			dirty=0;
 		}
 		int timeout=delivery_prepare(&delivery,poller+2);
-		int r=poll(poller,4,timeout);
+		int r=poll(poller,sizeof poller/sizeof *poller,timeout);
 		if (r<0 && errno==EINTR) continue;
 		if (r<0 || (poller[0].revents & (POLLERR|POLLHUP|POLLNVAL))) die("poll");
-#ifdef SIM_L2_RAM
-		if (poller[1].revents) {
+#ifdef SIM_RAM
+		if (poller[4].revents) {
 			ssize_t n=read(STDIN_FILENO,command+used,sizeof command-used);
 			if (n<0 && (errno==EINTR || errno==EAGAIN)) continue;
 			if (n>0) used+=(size_t)n;
 			if (n<=0 || used==sizeof command || memchr(command,'\n',used)) {
-				poller[1].fd=-1;
+				poller[4].fd=-1;
 				if (used==sizeof command && !memcmp(command,"apply 1\n",used) &&
 				    delivery_arm(&delivery)) {
 					puts("armed 1");
 					fflush(stdout);
 				}
 			}
-			poller[1].revents=0;
 		}
 #endif
 		if (!poller[0].revents && !poller[1].revents) continue;
@@ -328,9 +336,20 @@ int main(int argc,char **argv)
 		if (routed) {
 			ssize_t n=recvfrom(udp,&query,sizeof query,MSG_TRUNC,
 			                   (void*)&source,&len);
-			if ((n!=sizeof *datagram && n!=sizeof query) || len!=sizeof source || source.sin_family!=AF_INET ||
+			if (n!=sizeof *datagram && n!=sizeof query
+#ifdef SIM_ROUTED_RAM
+			    && n!=sizeof(struct rc_l2_get)
+#endif
+			    ) continue;
+			if (len!=sizeof source || source.sin_family!=AF_INET ||
 			    !unicast(source.sin_addr) || source.sin_port!=htons(RC_CLIENT_PORT) ||
 			    memcmp(peer,datagram->mac,6) || !suitable(argv[1],source.sin_addr)) continue;
+#ifdef SIM_ROUTED_RAM
+			if (n==sizeof(struct rc_l2_get)) {
+				delivery_applied(&delivery,udp,&source,&query,poller[3].revents & POLLIN);
+				continue;
+			}
+#endif
 			if (n==sizeof query) {
 				delivery_query(&delivery,udp,&source,&query);
 				continue;
@@ -364,7 +383,10 @@ int main(int argc,char **argv)
 			if (memcmp(f.dst,f.p.kind==RC_DISCOVER?broadcast:self,6)) continue;
 			p=&f.p;
 		}
-#ifdef SIM_L2_RAM
+#ifdef SIM_ROUTED_RAM
+		if (!routed) continue;
+#endif
+#ifdef SIM_RAM
 		if (!delivery_m1_reply(&delivery,p,now()==last_send[routed])) continue;
 #else
 		if (!RC_VALID(p) || now()==last_send[routed]) continue;
@@ -405,11 +427,15 @@ int main(int argc,char **argv)
 		} else continue;
 		ssize_t sent;
 		if (routed) {
+			uint64_t expires=(seen+75)*1000;
+#ifdef SIM_ROUTED_RAM
+			if (p->kind==RC_REGISTER) expires=0;
+#endif
 			datagram->p=response;
 			sent=sendto(udp,datagram,sizeof *datagram,0,(void*)&source,len);
 			if (port && response.kind==RC_ACK)
 				delivery_checkin(&delivery,source.sin_addr,mode==UDP?controller:zero,
-				                 mode==STATIC_UDP,sent==sizeof *datagram ? (seen+75)*1000 : 0);
+				                 mode==STATIC_UDP,sent==sizeof *datagram ? expires : 0);
 		} else {
 			struct frame reply={.type={RC_TYPE>>8,(uint8_t)RC_TYPE},.p=response};
 			memcpy(reply.src,self,6);
