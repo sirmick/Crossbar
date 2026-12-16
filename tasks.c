@@ -529,6 +529,15 @@ STEP(ctrl, tick)
 	return STEP_SLEEP(S_CTRL_TICK, 1000);
 }
 
+#ifdef CONFIG_RX_ROUTED
+TASK(rxsim, fixed, once)
+STEP(rxsim, tick)
+{
+	routed_tick();
+	return STEP_SLEEP(S_RXSIM_TICK, 5);
+}
+#endif
+
 #ifdef CONFIG_RX_SIM
 /* rtlsim only. One synthetic offer per boot, independent of ctrl. */
 #include "config_rx.h"
