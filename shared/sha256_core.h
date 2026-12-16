@@ -48,10 +48,15 @@ __reentrant
 }
 
 /* The sliced adapter provides persistent XDATA w, v, t, x, y and
- * round_no, and next_byte() supplies padded input on demand. The
- * synchronous adapter passes automatic arrays and a padded block. */
+ * round_no, and input_word() supplies padded input on demand. The
+ * synchronous adapter passes automatic arrays and a padded block.
+ * Use stack spills for SDCC rounds and unsigned indices to avoid
+ * sign extension on the 8051. The sliced state remains single-job. */
 #ifdef SHA256_SLICED
 static void compress_round(void)
+#ifdef __SDCC
+__reentrant
+#endif
 #else
 static void compress_round(uint32_t w[16], uint32_t v[8],
                            uint8_t round_no, const uint8_t block[64])
@@ -60,32 +65,32 @@ static void compress_round(uint32_t w[16], uint32_t v[8],
 #ifndef SHA256_SLICED
 	uint32_t t, x, y;
 #endif
-	uint8_t i = round_no, j = i & 15;
+	uint8_t i = round_no, j = i & 15u;
 	if (i < 16) {
 #ifdef SHA256_SLICED
-		x = next_byte();
-		x = (x << 8) | next_byte();
-		x = (x << 8) | next_byte();
-		w[j] = (x << 8) | next_byte();
+		w[j] = input_word();
 #else
 		const uint8_t *p = block + 4 * i;
 		w[j] = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 |
 		       (uint32_t)p[2] << 8 | p[3];
 #endif
 	} else {
-		x = w[(i-15)&15];
-		y = w[(i-2)&15];
+		x = w[(i-15u)&15u];
+		y = w[(i-2u)&15u];
 		t = sigma(x,7,18,0) ^ (x>>3);
 		t += sigma(y,17,19,0) ^ (y>>10);
-		w[j] += t + w[(i-7)&15];
+		t += w[(i-7u)&15u];
+		w[j] += t;
 	}
 	t = sigma(v[4],6,11,25);
-	t += v[7] + (v[6]^(v[4]&(v[5]^v[6])));
-	t += k[i] + w[j];
+	t += v[6]^(v[4]&(v[5]^v[6]));
+	t += v[7];
+	t += k[i];
+	t += w[j];
 	x = sigma(v[0],2,13,22);
 	x += (v[0]&v[1])^(v[2]&(v[0]^v[1]));
 	for (j = 7; j; --j)
-		v[j] = v[j-1];
+		v[j] = v[j-1u];
 	v[4] += t;
 	v[0] = t+x;
 }

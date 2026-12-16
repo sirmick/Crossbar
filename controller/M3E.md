@@ -98,3 +98,19 @@ Observed maxima were 165 us for unenrolled ctrl and 1204 us for cfg.
 These are light local transactions. The 50 ms scheduler overrun threshold
 is a ceiling. Measure worst-case decode, hash, network callbacks, full
 VLAN/LAG apply, undo, and concurrent control traffic separately.
+
+## M3EM internal RAM check
+
+The two opt-in receiver profiles exceeded the KeepLink internal RAM
+baseline before 1de5c668. Both now use 89 bytes direct, 8 overlay and 3
+bit storage against the unchanged 90/8/3 limits. Stack capacity grew
+from 128 to 147 bytes. The SDCC round uses a stack frame, so observed
+unused stack during the isolated receipt checks fell from 79 to 77 bytes.
+These are fixture measurements. All banks still warn about code space.
+
+Reproduce with the compact flags in [Ethernet](l2_rx_test.md) and
+[routed](routed-tests.md), building each profile separately. Run make
+gate with the same flags. To compare SWGT024 against the KeepLink baseline
+as well, run `python3 -B tools/resource_gate.py "$build" --baseline doc/sched/baseline/gate-8x.json`.
+The tightest measured bank on 1de5c668 was 31 bytes free on routed
+SWGT024. Recheck after linking actual callers. No baseline changes.
