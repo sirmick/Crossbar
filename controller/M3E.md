@@ -114,3 +114,34 @@ gate with the same flags. To compare SWGT024 against the KeepLink baseline
 as well, run `python3 -B tools/resource_gate.py "$build" --baseline doc/sched/baseline/gate-8x.json`.
 The tightest measured bank on 1de5c668 was 31 bytes free on routed
 SWGT024. Recheck after linking actual callers. No baseline changes.
+
+## Network RAM trial fit at 375ad800
+
+Fresh compact builds using patched SDCC and the flags below. Build one
+profile at a time per checkout since version.h is shared. Both simulator
+profiles disable help and debug, retain local CLI recovery and refuse save.
+They are separate images. The ordinary firmware has no network Apply path.
+
+```sh
+set -e
+for m in KEEPLINK_KP_9000_9XHPML_V1_2 SWGT024_V2_0_UNMANAGED; do
+    for rx in routedram l2ram; do
+        make -j4 MACHINE="$m" LAYOUT=compact OM_DBG=0 OM_HELP=0 DIGEST=1 OM_STRICT=1 RX="$rx"
+        make MACHINE="$m" LAYOUT=compact OM_DBG=0 OM_HELP=0 DIGEST=1 OM_STRICT=1 RX="$rx" gate check-banks
+    done
+done
+```
+
+| Board | Profile | Free bytes B1/B2/B3 | Direct/overlay/bit bytes | XDATA | Stack capacity |
+|---|---|---|---|---:|---:|
+| KeepLink RTL8373 | routedram | 6/74/72 | 87/8/3 | 32174 | 149 |
+| SWGT024 RTL8372 | routedram | 14/42/52 | 87/8/3 | 32174 | 149 |
+| KeepLink RTL8373 | l2ram | 286/206/237 | 89/8/3 | 32170 | 147 |
+| SWGT024 RTL8372 | l2ram | 224/268/193 | 89/8/3 | 32170 | 147 |
+
+Cross-bank checks and the explicit KeepLink RAM baseline passed on both
+boards. All banks warn. The routed SWGT024 build used best-fit placement.
+Small changes to generated strings or object sizes can change placement.
+The .mem stack capacity is a link measurement. Use simulator stack paint
+to assess the actual workload. These counts cover a one-shot hostname
+fixture with no persistence. They do not establish room for general Apply.
