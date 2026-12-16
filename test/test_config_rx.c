@@ -141,6 +141,13 @@ void test_config_rx(unsigned n, unsigned expected)
 			assert(rx_tick() == OM_MORE);
 			cfg_rx_cancel();
 			assert(!rx_tick() && !cfg_rx_data());
+			/* Final digest slice has passed, but strict validation has
+			 * not acquired any cursors. Cancellation must stay idle. */
+			feed();
+			for (unsigned i = 0; i < ((n + 72) / 64) * (64 / DIGEST_ROUNDS); i++)
+				assert(rx_tick() == OM_MORE && !om_phase);
+			cfg_rx_cancel();
+			assert(!rx_tick() && !om_phase);
 			feed();
 			for (unsigned i = 0; !om_phase; i++)
 				assert(i < 530 && rx_tick() == OM_MORE);

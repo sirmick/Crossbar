@@ -35,7 +35,7 @@ payloads and block numbers. See [the proposal](M3E-protocol.md).
    continued exclusion and eligibility. No ACK implies validation.
 4. On expiry, revocation, error, cancellation or disposal call cfg_rx_cancel.
    This invalidates success and stops block acceptance immediately. Keep
-   stepping until zero before releasing exclusion. A strict job must drain
+   stepping until zero before releasing exclusion. Only a started strict job must drain
    even after cancellation, with its result discarded. The next digest
    begin resets abandoned hash state. Treat all scratch as invalid after
    release. A real integration needs sensitive stage cleanup.
@@ -76,11 +76,11 @@ Read banks.txt, config_rx.rel and rtlplayground.mem in each build directory.
 | Board | RX | Free B1/B2/B3 (bytes) | ROM used | XDATA used | Stack capacity |
 |---|---:|---|---:|---:|---:|
 | KeepLink RTL8373 | 0 | 1102/1142/1116 | 158926 | 31839 | 131 |
-| KeepLink RTL8373 | 1 | 855/825/811 | 159795 | 31923 | 130 |
+| KeepLink RTL8373 | 1 | 855/808/824 | 159799 | 31923 | 130 |
 | SWGT024 RTL8372 | 0 | 1133/1084/1093 | 158976 | 31839 | 131 |
-| SWGT024 RTL8372 | 1 | 831/805/805 | 159845 | 31923 | 130 |
+| SWGT024 RTL8372 | 1 | 831/805/801 | 159849 | 31923 | 130 |
 
-Receiver cost on each board is 869 bytes in bank 3 before repacking
+Receiver cost on each board is 873 bytes in bank 3 before repacking
 other objects, 84 XDATA bytes including the input descriptor, zero DSEG
 and one BSEG bit. Stack capacity falls by one byte. The caller's offer,
 transport buffers and scheduling code are excluded. Remaining space is

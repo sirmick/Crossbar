@@ -64,7 +64,7 @@ uint8_t cfg_rx_data(void) __banked
 void cfg_rx_cancel(void) __banked
 {
 	/* Once strict work starts, its cursors must run to completion. */
-	phase = phase == CHECK || phase == DRAIN ? DRAIN : IDLE;
+	phase = (phase == CHECK && om_phase) || phase == DRAIN ? DRAIN : IDLE;
 }
 
 uint16_t cfg_rx_step(void) __banked
