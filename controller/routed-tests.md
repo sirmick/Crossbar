@@ -321,3 +321,47 @@ checks the ready transfer socket before deciding APPLIED. All ten
 cases passed with that native build. Queued confirmation reached job 9
 at 100 ms on KeepLink and 120 ms on SWGT024, measured from job 7.
 The four original cases per board retained the timings above.
+
+## M3EU routed save and offline reboot
+
+Simulation only. Use the M3EY prerequisites and the same daemon. The
+`--save` flag requires the `-rx-routedram-save.bin` application and
+`-rtsave` firmware version. Omit it for the volatile profile above.
+
+```bash
+set -e
+make -j4 -C controller all build/rtlpgd-routed-ram
+for m in KEEPLINK_KP_9000_9XHPML_V1_2 SWGT024_V2_0_UNMANAGED; do
+    flags=(MACHINE="$m" LAYOUT=compact OM_DBG=0 OM_HELP=0 DIGEST=1 OM_STRICT=1 RX=routedram SAVE=sim)
+    make -j4 "${flags[@]}"
+    image=$(make -j4 -s "${flags[@]}" --eval='print-app: ; @echo $(BUILDDIR)/rtlplayground-$(FILENAME_EXTENSION).bin' print-app)
+    for scenario in confirm queued-ack lost wrong-seq reconnect; do
+        sudo -n unshare --net python3 -B controller/routed_ram_test.py "$image" \
+            --save --ram-case "$scenario"
+    done
+done
+```
+
+The harness enrolls the static binding in RAM and requests one hostname
+change. It checks for zero flash steps before delivering CONFIRM. For
+**confirm** and **queued-ack**, it samples job 7 every simulated millisecond
+after delivery until job 12. At that point exactly one erase and one
+completion must have run, with programming and verification steps and no
+active flash job. After a fresh heartbeat beyond the rollback window,
+require the same counts, a completed 96-byte save and clean OM state.
+Job 9 cannot satisfy this check. **Lost**, **wrong-seq** and **reconnect**
+must restore both enrolled OM copies with job 10 and zero flash steps.
+
+After successful verification the harness stops the daemon and calls
+`sim.reset()` on the same instance, retaining only the simulator's
+in-memory NOR for storage. Check the saved sector loaded without skips,
+the live and UART hostnames, and byte equality of running and candidate
+against their respective trial copies, including the private binding.
+Keep the router available for ARP. Over 61 simulated seconds require an
+unanswered REGISTER with the original static binding, no new trial or
+transfer, and no flash job. The switch reports connecting while the daemon
+is offline. No CLI apply or save is issued after reset.
+
+This exercises a completed ordinary single-sector save. Blank or corrupt
+startup can still fall back to factory defaults. The test provides no
+power-loss, hardware or authenticated delivery evidence.

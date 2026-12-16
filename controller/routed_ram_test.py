@@ -1,4 +1,4 @@
-"""M3EY. Run one compact static UDP/TFTP trial under sudo -n unshare --net."""
+"""M3EY/M3EU. Run one compact static UDP/TFTP trial under sudo -n unshare --net."""
 import argparse
 from contextlib import ExitStack
 from functools import partial
@@ -38,7 +38,7 @@ def wrong_sequence(frame):
     return bytes(packet)
 
 
-def exercise(sim, tap, d, enter, machine, image, *, bins, case):
+def exercise(sim, tap, d, enter, machine, image, *, bins, case, save):
     sim.link(PHY, True)
     sim.nic_capture()
     pending = acknowledged = last_ack = None
@@ -62,6 +62,8 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case):
               "bad control packet")
         kind, seq = struct.unpack_from("!BH", payload, 11)
         if outbound and kind in (REGISTER, HEARTBEAT):
+            check(payload == WIRE.pack(mac, b"RTLC", 1, kind, seq, key.encode(), bytes(6)),
+                  "wrong static binding")
             if case == "reconnect" and dispatched and kind == REGISTER:
                 time.sleep(1.05)  # Clear the host ACK throttle with rtlsim stopped.
             pending = kind, seq, sim.time()[1]
@@ -100,6 +102,7 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case):
                 if outbound:
                     applied = True
                 else:
+                    no_flash()
                     confirmed = True
                     if case == "lost":
                         return None
@@ -186,13 +189,15 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case):
     mac = sim.peek("board_mac", 6)
     original = field("sys.hostname").encode()
     build = field("state.sys.version")
-    check(build.endswith("-routedram") and original != NAME.encode() and job() == 0,
+    check(build.endswith("-rtsave" if save else "-routedram") and
+          original != NAME.encode() and job() == 0,
           "unexpected boot state")
     device = d / "registry" / mac.hex()
     status = d / "run" / mac.hex()
     states = re.findall(r"^\s*(S_\w+),", (image.parent / "sched/sched_gen.h").read_text(), re.M)
-    flash = [i for i, name in enumerate(states) if name.startswith("S_FL_")]
-    check(flash, "missing flash counters")
+    flash = {name: i for i, name in enumerate(states) if name.startswith("S_FL_")}
+    check({"S_FL_ERASE", "S_FL_PROG", "S_FL_VERIFY", "S_FL_DONE"} <= flash.keys(),
+          "missing flash counters")
     base = sim.sym("sched_st_runs")[1]
     size = sim.sym("cfg_cand")[1] - sim.sym("cfg_run")[1]
     check(size > 0 and size == sim.sym("cfg_roll")[1] - sim.sym("cfg_cand")[1],
@@ -202,8 +207,16 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case):
         return sim.peek("cfg_run", size), sim.peek("cfg_cand", size)
 
     def no_flash():
-        check(all(sim.peek(f"x:{base + 2*i}", 2) == bytes(2) for i in flash),
+        check(all(sim.peek(f"x:{base + 2*i}", 2) == bytes(2) for i in flash.values()),
               "unexpected flash job")
+
+    def one_save():
+        def runs(step):
+            return int.from_bytes(sim.peek(f"x:{base + 2*flash[step]}", 2), "little")
+
+        check(runs("S_FL_ERASE") == runs("S_FL_DONE") == 1 and
+              runs("S_FL_PROG") and runs("S_FL_VERIFY") and
+              sim.peek("fl_kind", 1) == bytes(1), "expected one completed save")
 
     def unchanged():
         check(settings() == baseline, "running or candidate changed")
@@ -266,10 +279,14 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case):
         check(all(cfg.count(name) == 1 and cfg.replace(name, bytes(len(name))) == old
                   for cfg, old in zip(changed, baseline)), "unexpected OM changes")
         no_flash()
-        terminal = 9 if case in ("confirm", "queued-ack") else 10
+        success = case in ("confirm", "queued-ack")
+        terminal = (12 if save else 9) if success else 10
         settled = released = None
         while sim.time()[1] - trial < 61_000_000:
-            pump(100 if confirmed else 20)
+            if terminal == 12 and confirmed and settled is None:
+                pump(1)  # Sample through the asynchronous write and readback.
+            else:
+                pump(100 if confirmed else 20)
             now = sim.time()[1]
             current = job()
             if case == "queued-ack" and current == 10 and applied and not confirmed:
@@ -277,7 +294,10 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case):
             check(current == terminal or (current == 7 and settled is None), "wrong settlement")
             if current == terminal and settled is None:
                 settled = now - trial
-                if terminal == 10:
+                if terminal == 12:
+                    check(confirmed, "save before CONFIRM")
+                    one_save()
+                elif terminal == 10:
                     unchanged()
             if (case == "reconnect" and acknowledged == REGISTER and
                     released is None and now - last_ack >= 200_000):
@@ -301,8 +321,8 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case):
                 check(59_000_000 <= settled <= 61_000_000, "wrong rollback deadline")
         # Start a new observation after settlement and the original trial window.
         # A pending pre-window request or a still-live lease cannot qualify.
-        expected = name if terminal == 9 else original
-        final_settings = changed if terminal == 9 else baseline
+        expected = name if success else original
+        final_settings = changed if success else baseline
         count = int(field("state.controller.acks"))
         after = sim.time()[1]
         while sim.time()[1] - after < 45_000_000:
@@ -324,10 +344,45 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case):
         print("stack left B", field("state.health.stack_headroom"),
               "pass max us", field("state.sched.pass_max_us"),
               "ctrl max us", field("state.sched.task.ctrl.max_us"))
-        no_flash()
+        if terminal == 12:
+            check(field("state.cfg.save") == "done" and
+                  int(field("state.cfg.saved_bytes")) == len(data) + 44 and
+                  field("state.cfg.dirty") == "off", "save readback failed")
+            one_save()
+        else:
+            no_flash()
         check(field("state.health.hw_timeouts") == "0" and
               sim.peek("sched_overruns", 2) == bytes(2), "timeout or overrun")
         check(daemon.poll() is None, "daemon exited")
+
+    if terminal == 12:
+        # The daemon has exited. Keep the router for ARP, and use the same
+        # simulator instance so its in-memory NOR survives the reset.
+        pending = acknowledged = None
+        dispatched = False
+        sim.reset()
+        sim.link(PHY, True)
+        sim.nic_capture()
+        cli()
+
+        def restored():
+            check(job() == 0 and live_name() == name and settings() == changed,
+                  "offline boot changed settings or started another trial")
+
+        restored()
+        check(field("state.cfg.format") == "ok" and field("state.cfg.load.skipped") == "0"
+              and int(field("state.cfg.saved_bytes")) == len(data) + 44
+              and field("state.cfg.apply") == "idle" and field("state.cfg.save") == "idle"
+              and field("sys.hostname").encode() == name, "wrong startup after reset")
+        for _ in range(610):
+            pump(100)
+            restored()
+        check(pending and pending[0] == REGISTER and acknowledged is None and
+              field("state.controller.acks") == "0" and
+              field("state.controller.status") == "connecting",
+              "expected unanswered registration after reset")
+        no_flash()
+        print("offline reboot preserved both OM copies and static binding")
 
 
 if __name__ == "__main__":
@@ -337,8 +392,11 @@ if __name__ == "__main__":
     parser.add_argument("--ovs", type=Path, default=Path("/home/mick/src/ovs-rtlpg"))
     parser.add_argument("--ram-case", required=True,
                         choices=("confirm", "queued-ack", "lost", "wrong-seq", "reconnect"))
+    parser.add_argument("--save", action="store_true", help="require SAVE=sim firmware")
     args = parser.parse_args()
+    profile = "routedram-save" if args.save else "routedram"
     board = next((m for m in BOARDS if args.image.name.endswith(
-        f"-{m}-compact-digest-1-strict-rx-routedram.bin")), None)
-    check(board and args.image.name.startswith("rtlplayground-v"), "expected RX=routedram application")
-    simulate(args.image, board, args.ovs, partial(exercise, bins=args.bin_dir, case=args.ram_case))
+        f"-{m}-compact-digest-1-strict-rx-{profile}.bin")), None)
+    check(board and args.image.name.startswith("rtlplayground-v"), f"expected {profile} application")
+    simulate(args.image, board, args.ovs,
+             partial(exercise, bins=args.bin_dir, case=args.ram_case, save=args.save))
