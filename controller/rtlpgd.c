@@ -209,6 +209,9 @@ int main(int argc,char **argv)
 	}
 	int l2=argc>=6 && !strcmp(argv[5],"--l2-config");
 	if (l2 && argc!=6) return 2;
+#ifdef SIM_L2_RAM
+	if (!l2) return 2;
+#endif
 	unsigned long port=0;
 	if (argc==7) {
 		port=strtoul(argv[6],NULL,10);
@@ -269,6 +272,13 @@ int main(int argc,char **argv)
 	if (!addr.sll_ifindex || bind(s,(void*)&addr,sizeof addr)) die("bind");
 	memcpy(addr.sll_addr,peer,6);
 	struct pollfd poller[4]={{.fd=s,.events=POLLIN},{.fd=udp,.events=POLLIN}};
+#ifdef SIM_L2_RAM
+	/* No UDP socket in this build. Consume at most one bounded line,
+	 * without blocking the heartbeat loop on a partial command. */
+	poller[1].fd=STDIN_FILENO;
+	char command[sizeof "apply 1"];
+	size_t used=0;
+#endif
 	long long seen=0, last_send[2]={-1,-1};
 	unsigned count=0;
 	int dirty=1, online=0, routed=0;
@@ -289,6 +299,22 @@ int main(int argc,char **argv)
 		int r=poll(poller,4,timeout);
 		if (r<0 && errno==EINTR) continue;
 		if (r<0 || (poller[0].revents & (POLLERR|POLLHUP|POLLNVAL))) die("poll");
+#ifdef SIM_L2_RAM
+		if (poller[1].revents) {
+			ssize_t n=read(STDIN_FILENO,command+used,sizeof command-used);
+			if (n<0 && (errno==EINTR || errno==EAGAIN)) continue;
+			if (n>0) used+=(size_t)n;
+			if (n<=0 || used==sizeof command || memchr(command,'\n',used)) {
+				poller[1].fd=-1;
+				if (used==sizeof command && !memcmp(command,"apply 1\n",used) &&
+				    delivery_arm(&delivery)) {
+					puts("armed 1");
+					fflush(stdout);
+				}
+			}
+			poller[1].revents=0;
+		}
+#endif
 		if (!poller[0].revents && !poller[1].revents) continue;
 		/* Alternate when both sockets are busy. A lost UDP reply can
 		 * produce an asynchronous ICMP error on the next receive. */
@@ -326,13 +352,23 @@ int main(int argc,char **argv)
 				memcpy(out.src,self,6);
 				memcpy(out.dst,peer,6);
 				if (sendto(s,&out,ETH_HLEN+size,MSG_DONTWAIT,(void*)&addr,sizeof addr)
-				    !=(ssize_t)(ETH_HLEN+size)) delivery.deadline=0;
+				    !=(ssize_t)(ETH_HLEN+size)) {
+#ifdef SIM_L2_RAM
+					delivery_send_failed(&delivery);
+#else
+					delivery.deadline=0;
+#endif
+				}
 				continue;
 			}
 			if (memcmp(f.dst,f.p.kind==RC_DISCOVER?broadcast:self,6)) continue;
 			p=&f.p;
 		}
+#ifdef SIM_L2_RAM
+		if (!delivery_m1_reply(&delivery,p,now()==last_send[routed])) continue;
+#else
 		if (!RC_VALID(p) || now()==last_send[routed]) continue;
+#endif
 		struct rc_packet response={.magic={'R','T','L','C'},.version=RC_VERSION};
 		memcpy(response.seq,p->seq,2);
 		if (p->kind==RC_DISCOVER && mode==UNBOUND && !memcmp(p->key,zero,RC_KEY) &&
@@ -379,9 +415,14 @@ int main(int argc,char **argv)
 			memcpy(reply.src,self,6);
 			memcpy(reply.dst,peer,6);
 			sent=sendto(s,&reply,sizeof reply,0,(void*)&addr,sizeof addr);
-			if (l2 && response.kind==RC_ACK)
-				delivery_checkin(&delivery,(struct in_addr){0},zero,0,
-				                 sent==sizeof reply ? (seen+75)*1000 : 0);
+			if (l2 && response.kind==RC_ACK) {
+				uint64_t expires=sent==sizeof reply ? (seen+75)*1000 : 0;
+#ifdef SIM_L2_RAM
+				/* REGISTER (including reconnect) requires a new heartbeat. */
+				if (p->kind==RC_REGISTER) expires=0;
+#endif
+				delivery_checkin(&delivery,(struct in_addr){0},zero,0,expires);
+			}
 		}
 		if (sent<0) perror("sendto");
 		else last_send[routed]=now();

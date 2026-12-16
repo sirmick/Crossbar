@@ -13,6 +13,16 @@ build/rtlpgd: $(DAEMON_SRC) delivery.h ../shared/l2_config.h $(PUBLISH_HEADERS)
 	mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(DAEMON_SRC) $(LDFLAGS)
 
+# Isolated M3EX simulator only. Never part of all.
+build/rtlpgd-ram: $(DAEMON_SRC) delivery.h ../shared/l2_config.h $(PUBLISH_HEADERS) apply.c apply.h
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DSIM_L2_RAM -o $@ $(DAEMON_SRC) apply.c $(LDFLAGS)
+
+.PHONY: test-l2-ram
+test-l2-ram: build/rtlpgd-ram
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DSIM_L2_RAM -o build/l2-ram-test $(L2_TEST_SRC) apply.c $(LDFLAGS)
+	build/l2-ram-test
+
 build/rtlpg-import: import.c ../shared/controller.h
 	mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ import.c $(LDFLAGS)

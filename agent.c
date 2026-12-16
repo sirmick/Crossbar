@@ -240,7 +240,7 @@ static void packet(__xdata struct rc_packet *p)
 _Static_assert(sizeof(RX_MACHINE) <= RC_MACHINE_LEN && sizeof(VERSION_SW) <= RC_BUILD_LEN,
                "M3D target too long");
 
-/* Only rtlsim writes request 1. No activation or automatic restart. */
+/* Only rtlsim requests receipt (1) or a single L2 RAM trial (6). */
 volatile __xdata uint8_t sim_job;
 __xdata uint16_t sim_result;
 static __xdata struct rc_query query;
@@ -250,6 +250,12 @@ static __xdata uint8_t phase, retries;
 static __xdata uint16_t attempt, deadline, retry_at;
 #ifdef CONFIG_RX_L2
 enum { IDLE, OFFER, GET, DATA, VALIDATE, DRAIN };
+#ifdef CONFIG_RX_L2RAM
+enum { COMPARE_HOST = DRAIN + 1, APPLYING_HOST, WAIT_CONFIRM, FINISHED };
+enum { L2_APPLIED = 10, L2_CONFIRM = 11 };
+static __xdata uint8_t outcome;
+__xdata uint8_t om_trial_lost;
+#endif
 static __xdata struct rc_l2_get expected;
 static __xdata uint8_t l2_peer[6];
 _Static_assert(14 + sizeof(struct rc_query) <= CTL_FRAME_MAX, "L2 query too large");
@@ -265,6 +271,10 @@ static __code const uint8_t rrq[] = "\0\1" TFTP_NAME "\0octet";
 
 static uint8_t eligible(void)
 {
+#ifdef CONFIG_RX_L2RAM
+	if (om_trial_lost)
+		return 0;
+#endif
 	if (sim_job != 2 || !alive || changing() || !RUN.passkey[0] ||
 #ifdef CONFIG_RX_L2
 	    conn || RUN.address[0] || memcmp(l2_peer, RUN.peer, 6) ||
@@ -289,6 +299,11 @@ static void revision(__xdata struct rc_revision *r)
 	    !memcmp(r->offer.revision, query.revision, 8))
 		return;
 #ifdef CONFIG_RX_L2
+#ifdef CONFIG_RX_L2RAM
+	/* One fresh simulator and revision 1 per operator action. */
+	if (memcmp(r->offer.revision, query.revision, 7) || r->offer.revision[7] != 1)
+		return;
+#endif
 	if (r->port[0] || r->port[1])
 		return;
 	snapshot.mode = CFG_RX_ETH;
@@ -342,6 +357,16 @@ static void l2_send(uint8_t kind)
 static void l2_receive(__xdata uint8_t *payload, uint16_t len)
 {
 	__xdata struct rc_l2_data *d = (__xdata struct rc_l2_data *)payload;
+#ifdef CONFIG_RX_L2RAM
+	if (phase == WAIT_CONFIRM && !om_trial_lost && len == sizeof(expected) &&
+	    !memcmp(payload, &expected, sizeof(expected)) &&
+	    om_apply_st == E_CFGAPPLY_CONFIRM && !om_confirmed && alive &&
+	    !memcmp(l2_peer, RUN.peer, 6) && (int16_t)(sched_ticks() - om_deadline) < 0) {
+		om_confirmed = 1;
+		om_job_wake();
+		return;
+	}
+#endif
 	if (phase == OFFER && len == sizeof(struct rc_revision) && eligible()) {
 		revision((__xdata struct rc_revision *)payload);
 		return;
@@ -421,9 +446,47 @@ static void routed_udp(void)
 void receipt_tick(void) __banked
 {
 	static __xdata uint16_t result;
+#ifdef CONFIG_RX_L2RAM
+	if (phase == FINISHED) {
+		sim_job = outcome;
+		return;
+	}
+	/* Once started, OM owns undo and the absolute 60 s deadline. Never
+	 * use a mailbox value (including 8) to acknowledge this window. */
+	if (phase == APPLYING_HOST || phase == WAIT_CONFIRM) {
+		if (om_trial != TRIAL_ACTIVE) {
+			if (om_trial == TRIAL_SETTLED)
+				om_trial = TRIAL_IDLE;
+			phase = FINISHED;
+			if (om_apply_st == E_CFGAPPLY_DONE)
+				sim_job = outcome = 9;
+			else {
+				sim_result = 0;
+				sim_job = outcome = om_trial == TRIAL_FAULT ? 11 : 10;
+			}
+		} else if (om_apply_st == E_CFGAPPLY_CONFIRM) {
+			sim_job = 7;
+			if (phase == APPLYING_HOST && !om_trial_lost && alive &&
+			    (int16_t)(sched_ticks() - om_deadline) < 0) {
+				expected.block = 0;
+				expected.control.p.kind = L2_CONFIRM;
+				l2_send(L2_APPLIED);
+				phase = WAIT_CONFIRM;
+			}
+		}
+		return;
+	}
+#endif
 	if (!phase) {
+#ifdef CONFIG_RX_L2RAM
+		if (sim_job != 6)
+			return;
+		if (!om_trial_begin())
+			goto rejected;
+#else
 		if (sim_job != 1)
 			return;
+#endif
 		sim_job = 2;
 		sim_result = 0;
 		deadline = sched_ticks() + 15u * 200;
@@ -457,6 +520,17 @@ void receipt_tick(void) __banked
 	if (phase == DRAIN || !eligible())
 		goto failed;
 #ifdef CONFIG_RX_L2
+#ifdef CONFIG_RX_L2RAM
+	if (phase == COMPARE_HOST) {
+		switch (om_trial_step()) {
+		case TRIAL_REJECT:
+			goto failed;
+		case TRIAL_STARTED:
+			phase = APPLYING_HOST;
+		}
+		return;
+	}
+#endif
 	if (phase == OFFER)
 		return;
 	if (phase == GET)
@@ -497,10 +571,18 @@ void receipt_tick(void) __banked
 	if (phase != VALIDATE || !eligible())
 		goto failed;
 	sim_result = result;
+#ifdef CONFIG_RX_L2RAM
+	cfg_rx_cancel();
+	phase = COMPARE_HOST;
+	return;
+#else
 	goto release;
+#endif
 failed:
 	sim_result = 0;
+#ifndef CONFIG_RX_L2RAM
 release:
+#endif
 #ifdef CONFIG_RX_ROUTED
 	if (transfer) {
 		uip_udp_remove(transfer);
@@ -513,8 +595,15 @@ release:
 	}
 	if (cfg_rx_step())
 		return;
+#ifdef CONFIG_RX_L2RAM
+	om_trial = TRIAL_IDLE;
+rejected:
+	phase = FINISHED;
+	sim_job = outcome = 10;
+#else
 	phase = IDLE;
 	sim_job = sim_result ? 4 : 5;
+#endif
 }
 #endif
 
@@ -562,8 +651,20 @@ void controller_udp(void) __banked
 void controller_tick(void) __banked
 {
 	__xdata uint8_t *eth = ctl_buf + RTL_FRAME_DESC_SIZE;
-	if (alive)
+	if (alive) {
 		alive--;
+#ifdef CONFIG_RX_L2RAM
+		/* Latch the edge here, before a REGISTER ACK can restore alive.
+		 * The fixture permits just one attempt per boot. */
+		if (!alive && om_trial == TRIAL_ACTIVE) {
+			om_trial_lost = 1;
+			if (om_apply_st == E_CFGAPPLY_CONFIRM) {
+				om_confirmed = 0;
+				om_job_wake();
+			}
+		}
+#endif
+	}
 	if (changing())
 		return;
 	if (ttl) {

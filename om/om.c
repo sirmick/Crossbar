@@ -1621,6 +1621,11 @@ static void next_instance(void)
 __xdata uint8_t om_apply_st, om_confirm_s, om_confirmed, om_dirty, om_cut, om_full;
 #ifdef CONFIG_RX_SIM
 __xdata uint8_t om_trial;
+#ifdef CONFIG_RX_L2RAM
+/* Only the first local apply after an unbound boot may qualify. The
+ * instance walk invalidates it on any change outside the M1 binding. */
+static __xdata uint8_t enrollment_only;
+#endif
 static __xdata uint8_t trial_dirty;
 static __xdata uint16_t trial_at;
 #endif
@@ -1722,6 +1727,10 @@ uint8_t om_apply_next(void) __banked
 		return OM_A_MORE;
 	if (om_apply_st == E_CFGAPPLY_UNDO)
 		om_pend++;		/* the candidate keeps what is undone */
+#ifdef CONFIG_RX_L2RAM
+	if (a_o != O_CFG_CONTROLLER)
+		enrollment_only = 0;
+#endif
 	if (obx.apply == 0xff)
 		return OM_A_MORE;
 	c_inst = 1;			/* a handler's err names the instance */
@@ -1818,10 +1827,15 @@ uint8_t receipt_ready(void) __banked
 uint8_t om_trial_begin(void) __banked
 {
 	if (om_trial || om_booting || cli_job || om_busy() || om_pend ||
+#ifdef CONFIG_RX_L2RAM
+	    !enrollment_only || om_apply_st != E_CFGAPPLY_DONE
+#else
 	    /* Blank startup boots the embedded factory config dirty. Only
 	     * boot leaves IDLE. Any local apply ends in another state. */
 	    (om_dirty && om_apply_st != E_CFGAPPLY_IDLE) ||
-	    om_apply_st == E_CFGAPPLY_CONFIRM || om_apply_st == E_CFGAPPLY_FAILED)
+	    om_apply_st == E_CFGAPPLY_CONFIRM || om_apply_st == E_CFGAPPLY_FAILED
+#endif
+	   )
 		return 0;
 	trial_dirty = om_dirty;
 	trial_at = 0;
@@ -1894,6 +1908,12 @@ static void apply_go(void)		/* the checks passed: hand the candidate to the cfg 
 		j_hit = JH_ERR;
 		return;
 	}
+#ifdef CONFIG_RX_L2RAM
+	/* Separate branches avoid a bit-addressable SDCC temporary. */
+	enrollment_only = 0;
+	if (om_apply_st == E_CFGAPPLY_IDLE && !cfg_run.controller.passkey[0])
+		enrollment_only = 1;
+#endif
 	apply_begin();
 	om_confirmed = 0;
 	j_mode = J_APPLY;
@@ -3600,7 +3620,11 @@ uint8_t om_cmd(void) __banked
 		job_start(J_COPY);
 		break;
 	case 8:
+#ifdef CONFIG_RX_L2RAM
+		err_line("err: RAM only\n");
+#else
 		save_cmd();
+#endif
 		break;
 	case 9:
 		load_cmd();

@@ -538,7 +538,7 @@ STEP(rxsim, tick)
 }
 #endif
 
-#ifdef CONFIG_RX_SIM
+#if defined(CONFIG_RX_SIM) && !defined(CONFIG_RX_NETWORK)
 /* rtlsim only. One synthetic offer per boot, independent of ctrl. */
 #include "config_rx.h"
 #ifndef SCHED_SWEEP
