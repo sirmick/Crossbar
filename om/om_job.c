@@ -42,7 +42,7 @@ STEP(cfg, apply)
 	cfg_r = om_apply_next();
 	if (cfg_r == OM_A_MORE)
 		return STEP_STAY;		/* exit: the next instance at the next position */
-#ifdef CONFIG_RX_L2RAM
+#ifdef CONFIG_RX_NETRAM
 	/* Finish the apply copies and walk before using the rollback copy.
 	 * Loss during receipt must not affect later local transactions. */
 	if (om_trial == TRIAL_ACTIVE && om_trial_lost)

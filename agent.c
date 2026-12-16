@@ -229,9 +229,10 @@ static void packet(__xdata struct rc_packet *p)
 #ifdef CONFIG_RX_NETWORK
 #include "config_rx.h"
 #include "shared/revision.h"
-#ifdef CONFIG_RX_L2
+#if defined(CONFIG_RX_L2) || defined(CONFIG_RX_NETRAM)
 #include "shared/l2_config.h"
-#else
+#endif
+#ifdef CONFIG_RX_ROUTED
 #include "shared/tftp.h"
 #endif
 #include "version.h"
@@ -240,23 +241,19 @@ static void packet(__xdata struct rc_packet *p)
 _Static_assert(sizeof(RX_MACHINE) <= RC_MACHINE_LEN && sizeof(VERSION_SW) <= RC_BUILD_LEN,
                "M3D target too long");
 
-/* Only rtlsim requests receipt (1) or a single L2 RAM trial (6). */
+/* Only rtlsim requests receipt (1) or a single network RAM trial (6). */
 volatile __xdata uint8_t sim_job;
 __xdata uint16_t sim_result;
 static __xdata struct rc_query query;
 static __xdata struct cfg_rx_offer snapshot;
 static __xdata uint8_t phase, retries;
 /* 200 Hz modulo time. Both intervals are below the signed half range. */
-static __xdata uint16_t attempt, deadline, retry_at;
+#ifndef CONFIG_RX_NETRAM
+static __xdata uint16_t attempt;
+#endif
+static __xdata uint16_t deadline, retry_at;
 #ifdef CONFIG_RX_L2
 enum { IDLE, OFFER, GET, DATA, VALIDATE, DRAIN };
-#ifdef CONFIG_RX_L2RAM
-enum { COMPARE_HOST = DRAIN + 1, APPLYING_HOST, WAIT_CONFIRM, FINISHED };
-enum { L2_APPLIED = 10, L2_CONFIRM = 11 };
-static __xdata uint8_t outcome;
-__xdata uint8_t om_trial_lost;
-#endif
-static __xdata struct rc_l2_get expected;
 static __xdata uint8_t l2_peer[6];
 _Static_assert(14 + sizeof(struct rc_query) <= CTL_FRAME_MAX, "L2 query too large");
 #else
@@ -269,9 +266,19 @@ static __xdata uip_ipaddr_t local;
 static __code const uint8_t rrq[] = "\0\1" TFTP_NAME "\0octet";
 #endif
 
+#ifdef CONFIG_RX_NETRAM
+enum { COMPARE_HOST = DRAIN + 1, APPLYING_HOST, WAIT_CONFIRM, FINISHED };
+enum { RAM_APPLIED = 10, RAM_CONFIRM = 11 };
+static __xdata uint8_t outcome;
+__xdata uint8_t om_trial_lost;
+#endif
+#if defined(CONFIG_RX_L2) || defined(CONFIG_RX_NETRAM)
+static __xdata struct rc_l2_get expected;
+#endif
+
 static uint8_t eligible(void)
 {
-#ifdef CONFIG_RX_L2RAM
+#ifdef CONFIG_RX_NETRAM
 	if (om_trial_lost)
 		return 0;
 #endif
@@ -283,7 +290,7 @@ static uint8_t eligible(void)
 	    !(local[0] | local[1]) ||
 	    (dhcp_state.state != DHCP_OFF ? dhcp_state.conn->zero_src :
 	     cfg_run.mgmt.mode == E_MGMTMODE_DHCP) ||
-	    !uip_ipaddr_cmpx(local, uip_hostaddr) ||
+	    memcmp(local, uip_hostaddr, 4) ||
 #endif
 	    !receipt_ready() ||
 	    (int16_t)(sched_ticks() - deadline) >= 0)
@@ -295,15 +302,17 @@ static void revision(__xdata struct rc_revision *r)
 {
 	/* Match the complete zero-padded echo including MAC, controller ID,
 	 * sequence, all-zero key and both target fields. Current revision = 0. */
+#ifdef CONFIG_RX_NETRAM
+	/* The query is sent once. Expect revision 1 on the fresh fixture. */
+	query.revision[7] = 1;
+	if (memcmp(r, &query, sizeof(query)))
+		return;
+#else
 	if (memcmp(r, &query, sizeof(query) - 8) ||
 	    !memcmp(r->offer.revision, query.revision, 8))
 		return;
-#ifdef CONFIG_RX_L2
-#ifdef CONFIG_RX_L2RAM
-	/* One fresh simulator and revision 1 per operator action. */
-	if (memcmp(r->offer.revision, query.revision, 7) || r->offer.revision[7] != 1)
-		return;
 #endif
+#ifdef CONFIG_RX_L2
 	if (r->port[0] || r->port[1])
 		return;
 	snapshot.mode = CFG_RX_ETH;
@@ -318,11 +327,13 @@ static void revision(__xdata struct rc_revision *r)
 	if (!cfg_rx_begin(&snapshot))
 		return;
 	cfg_rx_in.mode = snapshot.mode;
-#ifdef CONFIG_RX_L2
+#if defined(CONFIG_RX_L2) || defined(CONFIG_RX_NETRAM)
 	memcpy(&expected.control, &query.control, sizeof(expected.control));
-	expected.control.p.kind = RC_L2_DATA;
 	memcpy(expected.revision, r->offer.revision, 8);
 	expected.block = 0;
+#endif
+#ifdef CONFIG_RX_L2
+	expected.control.p.kind = RC_L2_DATA;
 	phase = GET;
 #else
 	phase = RRQ;
@@ -330,6 +341,22 @@ static void revision(__xdata struct rc_revision *r)
 	ack_budget = 45; /* nine blocks, each with up to four retransmits */
 #endif
 }
+
+#ifdef CONFIG_RX_NETRAM
+static void confirm_trial(__xdata uint8_t *payload)
+{
+	if (phase == WAIT_CONFIRM && !om_trial_lost &&
+	    !memcmp(payload, &expected, sizeof(expected)) &&
+	    om_apply_st == E_CFGAPPLY_CONFIRM && !om_confirmed && alive &&
+#ifdef CONFIG_RX_L2
+	    !memcmp(l2_peer, RUN.peer, 6) &&
+#endif
+	    (int16_t)(sched_ticks() - om_deadline) < 0) {
+		om_confirmed = 1;
+		om_job_wake();
+	}
+}
+#endif
 
 #ifdef CONFIG_RX_L2
 /* Keep the expected echo credential-free. M1 has independent sequencing,
@@ -357,15 +384,9 @@ static void l2_send(uint8_t kind)
 static void l2_receive(__xdata uint8_t *payload, uint16_t len)
 {
 	__xdata struct rc_l2_data *d = (__xdata struct rc_l2_data *)payload;
-#ifdef CONFIG_RX_L2RAM
-	if (phase == WAIT_CONFIRM && !om_trial_lost && len == sizeof(expected) &&
-	    !memcmp(payload, &expected, sizeof(expected)) &&
-	    om_apply_st == E_CFGAPPLY_CONFIRM && !om_confirmed && alive &&
-	    !memcmp(l2_peer, RUN.peer, 6) && (int16_t)(sched_ticks() - om_deadline) < 0) {
-		om_confirmed = 1;
-		om_job_wake();
-		return;
-	}
+#ifdef CONFIG_RX_NETRAM
+	if (len == sizeof(expected))
+		confirm_trial(payload);
 #endif
 	if (phase == OFFER && len == sizeof(struct rc_revision) && eligible()) {
 		revision((__xdata struct rc_revision *)payload);
@@ -389,6 +410,24 @@ static void routed_udp(void)
 {
 	__xdata uint8_t *p = uip_appdata;
 	__xdata struct uip_udpip_hdr *h = (__xdata struct uip_udpip_hdr *)&uip_buf[UIP_LLH_LEN];
+#ifdef CONFIG_RX_NETRAM
+	/* The TFTP socket is closed before comparison. Only the pinned
+	 * M2 connection can reach the trial window. */
+	if (phase >= APPLYING_HOST) {
+		if (memcmp(local, uip_hostaddr, 4))
+			return;
+		if (uip_poll() && phase == APPLYING_HOST && alive && !om_trial_lost &&
+		    om_apply_st == E_CFGAPPLY_CONFIRM && (int16_t)(sched_ticks() - om_deadline) < 0) {
+			expected.control.p.kind = RAM_APPLIED;
+			memcpy(p, &expected, sizeof(expected));
+			expected.control.p.kind = RAM_CONFIRM;
+			uip_udp_send(sizeof(expected));
+			phase = WAIT_CONFIRM;
+		} else if (uip_newdata() && uip_len == sizeof(expected))
+			confirm_trial(p);
+		return;
+	}
+#endif
 	if (!phase || phase == DRAIN ||
 	    (uip_poll() && phase != QUERY && phase != RRQ) || !eligible())
 		return;
@@ -410,8 +449,7 @@ static void routed_udp(void)
 		}
 		return;
 	}
-	if (!uip_newdata() || !h->srcport || h->udplen != HTONS(uip_len + UIP_UDPH_LEN) ||
-	    !uip_ipaddr_cmpx(h->destipaddr, local))
+	if (!uip_newdata())
 		return;
 	if (uip_udp_conn == conn) {
 		if (phase == OFFER && uip_len == sizeof(struct rc_revision))
@@ -446,7 +484,7 @@ static void routed_udp(void)
 void receipt_tick(void) __banked
 {
 	static __xdata uint16_t result;
-#ifdef CONFIG_RX_L2RAM
+#ifdef CONFIG_RX_NETRAM
 	if (phase == FINISHED) {
 		sim_job = outcome;
 		return;
@@ -466,19 +504,21 @@ void receipt_tick(void) __banked
 			}
 		} else if (om_apply_st == E_CFGAPPLY_CONFIRM) {
 			sim_job = 7;
+#ifdef CONFIG_RX_L2
 			if (phase == APPLYING_HOST && !om_trial_lost && alive &&
 			    (int16_t)(sched_ticks() - om_deadline) < 0) {
 				expected.block = 0;
-				expected.control.p.kind = L2_CONFIRM;
-				l2_send(L2_APPLIED);
+				expected.control.p.kind = RAM_CONFIRM;
+				l2_send(RAM_APPLIED);
 				phase = WAIT_CONFIRM;
 			}
+#endif
 		}
 		return;
 	}
 #endif
 	if (!phase) {
-#ifdef CONFIG_RX_L2RAM
+#ifdef CONFIG_RX_NETRAM
 		if (sim_job != 6)
 			return;
 		if (!om_trial_begin())
@@ -502,8 +542,12 @@ void receipt_tick(void) __banked
 		memcpyc(query.control.p.magic, (const __code uint8_t *)"RTLC", 4);
 		query.control.p.version = RC_VERSION;
 		query.control.p.kind = RC_REVISION;
+#ifdef CONFIG_RX_NETRAM
+		query.control.p.seq[1] = 1;
+#else
 		query.control.p.seq[0] = ++attempt >> 8;
 		query.control.p.seq[1] = attempt;
+#endif
 #ifdef CONFIG_RX_ROUTED
 		memcpy(query.control.p.reserved, RUN.peer, 6);
 #endif
@@ -519,8 +563,7 @@ void receipt_tick(void) __banked
 	}
 	if (phase == DRAIN || !eligible())
 		goto failed;
-#ifdef CONFIG_RX_L2
-#ifdef CONFIG_RX_L2RAM
+#ifdef CONFIG_RX_NETRAM
 	if (phase == COMPARE_HOST) {
 		switch (om_trial_step()) {
 		case TRIAL_REJECT:
@@ -531,6 +574,7 @@ void receipt_tick(void) __banked
 		return;
 	}
 #endif
+#ifdef CONFIG_RX_L2
 	if (phase == OFFER)
 		return;
 	if (phase == GET)
@@ -571,22 +615,21 @@ void receipt_tick(void) __banked
 	if (phase != VALIDATE || !eligible())
 		goto failed;
 	sim_result = result;
-#ifdef CONFIG_RX_L2RAM
-	cfg_rx_cancel();
-	phase = COMPARE_HOST;
-	return;
-#else
 	goto release;
-#endif
 failed:
 	sim_result = 0;
-#ifndef CONFIG_RX_L2RAM
 release:
-#endif
 #ifdef CONFIG_RX_ROUTED
 	if (transfer) {
 		uip_udp_remove(transfer);
 		transfer = NULL;
+	}
+#endif
+#ifdef CONFIG_RX_NETRAM
+	if (sim_result) {
+		cfg_rx_cancel();
+		phase = COMPARE_HOST;
+		return;
 	}
 #endif
 	if (phase != DRAIN) {
@@ -595,7 +638,7 @@ release:
 	}
 	if (cfg_rx_step())
 		return;
-#ifdef CONFIG_RX_L2RAM
+#ifdef CONFIG_RX_NETRAM
 	om_trial = TRIAL_IDLE;
 rejected:
 	phase = FINISHED;
@@ -612,6 +655,11 @@ void controller_udp(void) __banked
 	__xdata struct rc_datagram *d = uip_appdata;
 	__xdata struct uip_udpip_hdr *h = (__xdata struct uip_udpip_hdr *)&uip_buf[UIP_LLH_LEN];
 #ifdef CONFIG_RX_ROUTED
+	/* Reject broadcast and inconsistent lengths on both sockets.
+	 * eligible() and the trial window also pin the receipt address. */
+	if (uip_newdata() && (!h->srcport || h->udplen != HTONS(uip_len + UIP_UDPH_LEN) ||
+	    memcmp(h->destipaddr, uip_hostaddr, 4)))
+		return;
 	if (uip_udp_conn == transfer || (uip_udp_conn == conn &&
 	    ((uip_poll() && !queued) || (uip_newdata() && uip_len != sizeof(*d))))) {
 		routed_udp();
@@ -629,8 +677,11 @@ void controller_udp(void) __banked
 	if (uip_newdata()) {
 		/* uIP demultiplexes on both ports and source IP. Also reject
 		 * broadcast destinations and inconsistent UDP/IP lengths. */
-		if (uip_len == sizeof(*d) && h->udplen == HTONS(sizeof(*d) + UIP_UDPH_LEN) &&
+		if (uip_len == sizeof(*d) &&
+#ifndef CONFIG_RX_ROUTED
+		    h->udplen == HTONS(sizeof(*d) + UIP_UDPH_LEN) &&
 		    uip_ipaddr_cmpx(h->destipaddr, uip_hostaddr) &&
+#endif
 		    !memcmp(d->mac, uip_ethaddr.addr, 6))
 			receive(&d->p, d->p.reserved);
 	} else if (queued && uip_poll()) {
@@ -653,7 +704,7 @@ void controller_tick(void) __banked
 	__xdata uint8_t *eth = ctl_buf + RTL_FRAME_DESC_SIZE;
 	if (alive) {
 		alive--;
-#ifdef CONFIG_RX_L2RAM
+#ifdef CONFIG_RX_NETRAM
 		/* Latch the edge here, before a REGISTER ACK can restore alive.
 		 * The fixture permits just one attempt per boot. */
 		if (!alive && om_trial == TRIAL_ACTIVE) {
