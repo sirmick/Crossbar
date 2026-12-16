@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import secrets
 import select
+import socket
 import struct
 import subprocess
 import sys
@@ -104,6 +105,7 @@ def exercise(sim, tap, d, enter, machine, image):
     sim.nic_capture()
     queries = reads = 0
     transfer = None
+    endpoints = socket.inet_aton("192.168.10.247") + socket.inet_aton(SERVER)
     original = None
     disconnected = False
 
@@ -124,6 +126,7 @@ def exercise(sim, tap, d, enter, machine, image):
             if dst == TFTP and payload == b"\0\1config.bin\0octet\0":
                 reads += 1
             if transfer and payload.startswith(b"\0\4"):
+                check(frame[26:34] == endpoints, "wrong ACK endpoints")
                 if not transfer.forward_ack(src, dst, payload):
                     continue
             os.write(tap, frame)
@@ -139,6 +142,7 @@ def exercise(sim, tap, d, enter, machine, image):
             src, dst, payload = udp(frame)
             if transfer and payload.startswith(b"\0\3"):
                 check(job() == 2, "DATA outside busy state")
+                check(frame[26:34] == endpoints[4:] + endpoints[:4], "wrong DATA endpoints")
                 transfer.data(src, dst, payload)
             if frame[12:14] in (b"\x08\x00", b"\x08\x06"):
                 check(sim.nic_inject(PHY, frame), "TAP frame dropped")
@@ -221,7 +225,10 @@ def exercise(sim, tap, d, enter, machine, image):
         merged = request(4)
         check((queries, reads) == (before[0] + 1, before[1] + 1), "expected one query and RRQ")
         transfer.complete()
-        check(len(data) < merged <= 4096 and sim.peek("om_input", len(data)) == data,
+        # Local static controller record: 4-byte instance, two field
+        # headers, IPv4 address and 32-byte passkey. Other fields elide.
+        check(merged == len(data) + 44 and merged <= 4096 and
+              sim.peek("om_input", len(data)) == data,
               "wrong public bytes or missing local binding")
         unchanged()
         counts = queries, reads
