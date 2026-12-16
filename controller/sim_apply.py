@@ -16,12 +16,21 @@ def check(ok, detail):
         raise RuntimeError(detail)
 
 
-def publish(machine):
-    # Fixed hostname-only public fixture. No arbitrary snapshot or keyed edits.
-    data = rc.txt2bin(SCHEMAS[machine], ["set sys.hostname " + TRIAL])
+def publish(machine, image=None):
+    # Pin the public config.txt fixture. Never import arbitrary operator settings.
+    schema = SCHEMAS[machine]
+    lines = ["set mgmt.ip 192.168.10.247", "set mgmt.gateway 192.168.10.1",
+             "set mgmt.netmask 255.255.255.0"]
+    factory = rc.txt2bin(schema, lines)
+    if image:
+        # DEFAULT_CONFIG_START in layout.h for compact applications.
+        check(image.read_bytes()[0x39000:0x39000 + len(factory)] == factory,
+              "unexpected factory RC1")
+    data = rc.txt2bin(schema, lines + ["set sys.hostname " + TRIAL])
     skipped = []
-    check(rc.bin2txt(SCHEMAS[machine], data, skipped=skipped) == ["sys.hostname " + TRIAL]
-          and not skipped, "only a hostname change is supported")
+    check(rc.bin2txt(schema, data, skipped=skipped) ==
+          ["sys.hostname " + TRIAL] + rc.bin2txt(schema, factory) and not skipped,
+          "only a hostname change is supported")
     digest = ctypes.create_string_buffer(32)
     check(HOST.publish_fixture(bytes(data), len(data), digest), "publication")
     check(digest.raw == hashlib.sha256(data).digest(), "digest")
@@ -87,7 +96,7 @@ def exercise(image, board):
         return (sim.time()[1] - start) // 1000
 
     for case in ("reboot", "confirm", "timeout", "wrong-id", "wrong-path"):
-        data, offer = publish(machine)
+        data, offer = publish(machine, image)
         with Sim(str(image), board=str(board), args=("--quiet",),
                  map=str(image.parent / "rtlplayground.map")) as sim:
             original = idle()
@@ -100,7 +109,9 @@ def exercise(image, board):
             sim.run_until("sim_job", ">", 6, width=1, max_ms=15000)
             check(job() == 7, ("trial failed", job()))
             applied = elapsed()
-            check(hostname() == TRIAL and job() == 7, "missing trial hostname")
+            # OM is busy. Read the live name written by om_sys.c's apply handler.
+            check(sim.peek("hostname", 24).split(b"\0", 1)[0] == TRIAL.encode()
+                  and job() == 7, "missing trial hostname")
             no_flash()
 
             if case == "reboot":

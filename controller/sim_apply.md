@@ -4,8 +4,11 @@ Run `make -j4 -C controller test-apply-bridge` for standalone checks.
 The host-only shared object exposes [apply.c](apply.c) to Python without
 duplicating the publication layout. Eligibility is synthetic. Each fresh
 controller fixture publishes revision 1 in memory. Only an explicit start
-allows job 6. The public RC1 must decode to just a hostname change. The
-factory VLAN records remain at defaults. No arbitrary input is accepted.
+allows job 6. The public fixture pins the three management settings in
+config.txt. Its 36-byte RC1 must match the compact image's factory RC1
+byte for byte. The netmask equals the schema default and is elided.
+The 52-byte trial must decode to exactly the same settings plus a new
+hostname. No arbitrary input or keyed changes are accepted.
 
 For integration use an RX=sim checkout with jobs 6–11 implemented. Set
 `OVS` to the local simulator checkout. From the repository root run
@@ -23,8 +26,10 @@ done
 
 Each case boots a fresh application-only image without a NIC or persistent
 flash backing. Check idle, read the hostname over UART and dispatch one
-synthetic Ethernet trial. After job 7 verify the new hostname. Only a
-matching attempt and path accepted by apply_response can issue job 8.
+synthetic Ethernet trial. At job 7 OM is busy, so read the live
+`hostname[24]` symbol set by the sys apply handler. Use UART again after
+settlement. Only a matching attempt and path accepted by apply_response
+can issue job 8.
 
 - Reboot during the trial must restore the original hostname and leave
   the mailbox idle. The controller marks the attempt uncertain.
