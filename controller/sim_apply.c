@@ -43,6 +43,13 @@ int expired(int id, int ms)
 	       peer.status == APPLY_EXPIRED && !peer.confirmed.revision;
 }
 
+int uncertain(int id, int ms)
+{
+	apply_tick(&peer, ms);
+	return !apply_result(&peer, id, APPLY_L2, ms, APPLY_FAILED) &&
+	       peer.status == APPLY_UNCERTAIN && !peer.confirmed.revision;
+}
+
 int interrupted(int id)
 {
 	apply_interrupt(&peer);

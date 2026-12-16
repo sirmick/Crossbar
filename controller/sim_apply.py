@@ -95,7 +95,7 @@ def exercise(image, board):
     def elapsed():
         return (sim.time()[1] - start) // 1000
 
-    for case in ("reboot", "confirm", "timeout", "wrong-id", "wrong-path"):
+    for case in ("reboot", "confirm", "timeout", "wrong-id", "wrong-path", "at-deadline"):
         data, offer = publish(machine, image)
         with Sim(str(image), board=str(board), args=("--quiet",),
                  map=str(image.parent / "rtlplayground.map")) as sim:
@@ -126,7 +126,14 @@ def exercise(image, board):
             if case != "timeout":
                 accepted = HOST.response(attempt + (case == "wrong-id"),
                                          case == "wrong-path", elapsed())
-                check(accepted == (case == "confirm"), ("response", case))
+                check(accepted == (case in ("confirm", "at-deadline")), ("response", case))
+                if case == "at-deadline":
+                    # Delay a genuine response until the firmware's first expired tick.
+                    deadline = int.from_bytes(sim.peek("om_deadline", 2), "little")
+                    hit = sim.run_until("ticks", "==", deadline, width=2, max_ms=62000)
+                    check(hit is not None and job() == 7 and
+                          int.from_bytes(sim.peek("ticks", 2), "little") == deadline,
+                          "missed firmware deadline")
                 if accepted:
                     sim.poke("sim_job", b"\x08")
 
@@ -141,7 +148,10 @@ def exercise(image, board):
             else:
                 check(terminal == 10 and 59000 <= end - applied <= 62000,
                       ("rollback", terminal, end - applied))
-                check(HOST.expired(attempt, end), "expected controller expiry")
+                if case == "at-deadline":
+                    check(HOST.uncertain(attempt, end), "sent confirmation remains uncertain")
+                else:
+                    check(HOST.expired(attempt, end), "expected controller expiry")
                 sim.run(1100)
             final = hostname()
             no_flash()

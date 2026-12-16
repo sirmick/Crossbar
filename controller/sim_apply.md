@@ -43,6 +43,12 @@ can issue job 8.
 - Silence, wrong ID and wrong path must each yield job 10 after about
   60 seconds and restore the original name. Controller expiry starts at
   dispatch, so the later firmware rollback cannot change that outcome.
+- For a valid confirmation delayed until the firmware deadline, stop at
+  the first expired tick while job 7 is still visible and deliver job 8.
+  Check job 10 and the original hostname. The controller already issued
+  confirmation and has no timely result, so it must remain uncertain.
+  This tests mailbox arrival at the boundary. Scheduler dispatch may
+  observe it on a subsequent tick.
 
 Check scheduler flash job counts before reset and at readback. No save,
 production transport, real enrollment, undo fault injection or hardware
