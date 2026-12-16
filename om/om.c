@@ -1909,7 +1909,10 @@ static void apply_go(void)		/* the checks passed: hand the candidate to the cfg 
 		return;
 	}
 #ifdef CONFIG_RX_L2RAM
-	enrollment_only = om_apply_st == E_CFGAPPLY_IDLE && !cfg_run.controller.passkey[0];
+	/* Separate branches avoid a bit-addressable SDCC temporary. */
+	enrollment_only = 0;
+	if (om_apply_st == E_CFGAPPLY_IDLE && !cfg_run.controller.passkey[0])
+		enrollment_only = 1;
 #endif
 	apply_begin();
 	om_confirmed = 0;
