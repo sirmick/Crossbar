@@ -149,3 +149,42 @@ There is no unified shipping profile or general configuration Apply.
 See [M3E](M3E.md) for the 6-byte minimum bank margin. Discuss the code
 budget and shared local save design before expanding. No persistence or
 hardware authorization. Elder stays on M1.
+
+## M3ED • Conditional safe-save study, 2026-12-16 UTC
+
+Host study complete at 74734ccf. **Keep managed persistence disabled on
+both targets.** No sector is allocated. The [admission model](recovery/replacement/admission.md)
+requires independently established ownership before writing. With that
+assumption, it recovered the complete old startup before commit and the
+complete new startup after commit for 65,560 first-cut cases per board,
+including local and managed edits, release and reset. Second cuts were
+sampled. Clean startup required no journal writes. This is a byte-prefix
+NOR model with stable reads. It does not qualify physical media.
+
+The [writer tests](recovery/replacement/writers.md) demonstrate the limit.
+A legacy reset or a restore from an old base can leave a valid recovery
+copy containing the former owner's credentials. Replaying that copy could
+undo the reset. Its digest cannot prove that the save is current.
+
+| Compact target | Candidate only | Required before use |
+|---|---|---|
+| SWGT024 RTL8372 512 KiB | 0x7e000 | Prove completed conversion, retired progress use and bounded uploads. RTLB alone is insufficient. |
+| KeepLink RTL8373 2 MiB | 0x100000 | Verify capacity without aliasing and reserve the sector across installers and previous uses. |
+
+Both require recovery before startup consumption or reset and exclusive
+coordination of all writers, including compatible serial rescue. Refuse
+managed saves when that history cannot be established. Never discard
+unexplained residue. Existing local management and recovery are unchanged.
+
+The [compile-only probe](recovery/replacement/cost/README.md) uses 293
+banked bytes before admission, recovery, I/O or callers. Its one-sector
+format permits 4063 merged bytes, 182 above the current schema bound.
+The sequencer alone exceeds routed headroom by 141 B on KeepLink and
+185 B on SWGT024. Ethernet object placement leaves 436/392 B respectively,
+without a firmware link. Lost completion after marker programming latches
+a fault even though the Python recovery oracle selects the new startup.
+
+Next decision with Mick is whether to require a controlled installation
+and restore procedure for persistent management. Even with that policy,
+prove the bootstrap and writer ordering in simulation and budget the
+complete path before considering any allocation. Keep M3E open.

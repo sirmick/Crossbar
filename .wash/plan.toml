@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 158
+revision = 162
 legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automatic retries"
 
 [[node]]
@@ -309,8 +309,8 @@ legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automati
   parent = "M3E"
   needs = ["M3ES"]
   body = "Owner decision bab1788389d09fdb0c6be8a23807e7d3. One temporary copy, compatible rescue, fail closed on unproven ownership or ambiguous evidence. No production writes, boot counters or persistent transaction ledger. No allocation selected."
-  state = "todo"
-  revision = 139
+  state = "done"
+  revision = 162
 
 [[node]]
   id = "M3EJ"
@@ -435,8 +435,8 @@ legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automati
   parent = "M3ED"
   needs = ["M3EDQ", "M3EDW", "M3EDS"]
   body = "Compare proofs, size, compatibility and qualification requirements with Mick before any layout or firmware integration."
-  state = "todo"
-  revision = 139
+  state = "done"
+  revision = 161
 
 [[node]]
   id = "M3EDQ"
