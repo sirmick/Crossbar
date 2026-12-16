@@ -53,3 +53,36 @@ the last. Start at zero and finish by offered length. Check the same
 SHA-256 and strict RC1 in RAM. No activation, boot writes or deployment.
 No IP addresses required for transport. This is an isolated lab experiment
 with plaintext enrollment and no protection against impersonation.
+
+## M3EX • One hostname trial over the virtual Ethernet bridge
+
+Simulation only. Keep existing binaries and receipt profiles unchanged.
+One fresh daemon and switch instance per case. Use the M3EL metadata and
+GET/DATA exchange. A test-only controller binary build/rtlpgd-ram takes
+the M3EL arguments and accepts one line on stdin, `apply 1`, after an
+eligible M1 heartbeat and explicit publication of revision 1. Pin that
+publication and call apply_start. Emit `armed 1` on stdout after success.
+The harness locally opts the simulator in by writing sim_job 6 only then.
+The one-use attempt ID and first QUERY sequence are both 1. A subsequent
+attempt needs a new fixture. No automatic trigger or retry across reboot.
+
+Build RX=l2ram with DIGEST=1 OM_STRICT=1 OM_DBG=0 OM_HELP=0 LAYOUT=compact.
+Use version suffix -l2ram and application filename suffix -rx-l2ram.bin.
+The hostname-only guard must compare the validated merge against running,
+including the unchanged synthetic M1 binding. A newly applied binding is
+unsaved in this fixture. Establish eligibility without weakening rejection
+of unrelated edits. Keep all trials volatile and block local confirmation.
+Use job 2 for busy, 7 for the confirmation window, 9 for confirmed RAM,
+10 for rejection or rollback and 11 for failed undo. Never consume job 8
+as confirmation in this profile.
+
+After the OM apply succeeds, send a unicast rc_l2_get-sized message
+(kind 10 APPLIED, block 0), carrying the switch MAC, sequence and offered
+revision from GET, zero key and reserved bytes. The daemon must verify the
+enrolled peer and active attempt, published snapshot, path and deadline.
+Only a fresh matching apply_response permits the reverse frame (kind 11
+CONFIRM, otherwise identical). Require a matching response before the
+60-second firmware deadline. Duplicate or stale messages cannot restart
+a trial. The harness observes settlement independently. The controller
+cannot infer settlement or persistence from sending confirmation.
+No saved settings, no new credentials and no production wire commitment.
