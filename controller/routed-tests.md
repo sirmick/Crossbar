@@ -225,8 +225,9 @@ Simulated times exclude the pause for retransmission.
 | SWGT024 RTL8372 | 2.58 s | 2.58 s | 79 B | 3962 µs | 110 µs |
 
 Rechecked both boards at firmware 43aaa775. The harness also verifies
-the IPv4 endpoints in both directions and the exact merged length for
-this static fixture (public length plus 44 bytes). An observed ACK
+the IPv4 endpoints, the RRQ source port through DATA and ACK, and the
+exact merged length for this static fixture (public length plus 44 bytes).
+An observed ACK
 establishes what the switch sent. The harness does not inspect the
 daemon's internal completion state. The length check does not read
 or emit private binding bytes.

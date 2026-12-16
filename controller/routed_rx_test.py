@@ -63,6 +63,7 @@ class Transfer:
     def __init__(self, expected, drop):
         self.expected = expected
         self.drop = drop
+        self.client_port = None
         self.ports = None
         self.block = 1
         self.pending = False
@@ -70,6 +71,7 @@ class Transfer:
         self.acks = []
 
     def data(self, src, dst, payload):
+        check(dst == self.client_port, "DATA did not return to RRQ port")
         if self.ports is None:
             self.ports = src, dst
         offset = (self.block - 1) * 512
@@ -124,6 +126,9 @@ def exercise(sim, tap, d, enter, machine, image):
             if disconnected and dst == PORT:
                 continue
             if dst == TFTP and payload == b"\0\1config.bin\0octet\0":
+                check(transfer and transfer.client_port is None and src and
+                      frame[26:34] == endpoints, "unexpected RRQ or endpoints")
+                transfer.client_port = src
                 reads += 1
             if transfer and payload.startswith(b"\0\4"):
                 check(frame[26:34] == endpoints, "wrong ACK endpoints")
