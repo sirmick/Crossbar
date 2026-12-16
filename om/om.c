@@ -3366,7 +3366,7 @@ static void load_cmd(void)
 	job_start(J_LOAD);		/* runs to its end, its reply lost or not */
 }
 
-static inline uint8_t save_start(void)
+static uint8_t save_start(void)
 {
 	fl_req = FL_SAVE;
 	if (!flash_job_start())
