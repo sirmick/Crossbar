@@ -38,6 +38,73 @@ int main(void)
 	                   .dir=dir,.mac=mac,.key=key};
 	union l2_reply out;
 #define REQUEST(x) delivery_l2(&d,&(x),sizeof(x),&out)
+#ifdef SIM_L2_RAM
+	struct published file;
+	uint8_t bytes[513]={0,'R','C','1',249,1};
+	size_t n=publication_pack(&file,mac,key,1,1,(char *)q.machine,
+	                          (char *)q.build,bytes,sizeof bytes);
+	assert(n);
+	put(dir,PUBLISHED,&file,n);
+	d.l2=1;
+	assert(!delivery_arm(&d));
+	delivery_checkin(&d,(struct in_addr){0},NULL,0,UINT64_MAX);
+	q.control.p.seq[0]=0;
+	q.control.p.seq[1]=1;
+	assert(!REQUEST(q));
+	assert(delivery_arm(&d) && !delivery_arm(&d));
+	q.control.p.seq[1]=2;
+	assert(!REQUEST(q));
+	q.control.p.seq[1]=1;
+	assert(REQUEST(q)==sizeof(struct rc_revision));
+	struct rc_l2_get get=d.expected, applied=get;
+	applied.control.p.kind=SIM_APPLIED;
+	assert(!REQUEST(applied));
+	assert(REQUEST(get)==sizeof(struct rc_l2_data)+512);
+	assert(!REQUEST(applied));
+	get.block++;
+	assert(REQUEST(get)==sizeof(struct rc_l2_data)+1);
+	for (size_t i=0;i<sizeof applied;i++) {
+		struct rc_l2_get bad=applied;
+		((uint8_t *)&bad)[i]^=1;
+		assert(!REQUEST(bad));
+	}
+	assert(!delivery_l2(&d,&applied,sizeof applied-1,&out));
+	/* Fork independent outcomes from the same completed transfer. */
+	struct delivery ready=d;
+	d.trial.path=APPLY_IP;
+	assert(!REQUEST(applied));
+	d=ready;
+	d.trial.deadline_ms=0;
+	assert(!REQUEST(applied) && d.trial.status==APPLY_EXPIRED);
+	d=ready;
+	d.expires=0;
+	assert(!REQUEST(applied));
+	delivery_checkin(&d,(struct in_addr){0},NULL,0,UINT64_MAX);
+	assert(!REQUEST(applied) && !delivery_arm(&d));
+	d=ready;
+	d.deadline=1;
+	delivery_step(&d);
+	d.next_query=0;
+	assert(!REQUEST(q));
+	assert(REQUEST(applied)==sizeof applied);
+	struct rc_l2_get confirm=applied;
+	confirm.control.p.kind=SIM_CONFIRM;
+	assert(!memcmp(&out.confirm,&confirm,sizeof confirm));
+	assert(!REQUEST(applied) && !REQUEST(get) && !delivery_arm(&d));
+	assert(d.trial.status==APPLY_CONFIRMING && !d.trial.confirmed.revision);
+	d=ready;
+	put(dir,"mode","udp",3);
+	assert(!REQUEST(applied));
+	put(dir,"mode","l2",2);
+	d=ready;
+	n=publication_pack(&file,mac,key,1,2,(char *)q.machine,
+	                   (char *)q.build,bytes,sizeof bytes);
+	assert(n);
+	put(dir,PUBLISHED,&file,n);
+	assert(!REQUEST(applied) && d.trial.status==APPLY_UNCERTAIN);
+	d.trial=(struct apply){0};
+	assert(!delivery_arm(&d));
+#else
 	const unsigned sizes[]={513,4096};
 	for (unsigned test=0;test<2;test++) {
 		unsigned size=sizes[test];
@@ -119,6 +186,7 @@ int main(void)
 		assert(!unlinkat(dir,PUBLISHED,0));
 		assert(!REQUEST(get) && !d.deadline);
 	}
+#endif
 	assert(!unlinkat(dir,PUBLISHED,0) && !unlinkat(dir,"mode",0) &&
 	       !unlinkat(dir,"passkey",0) && !close(dir));
 	assert(!unlinkat(root,"device",AT_REMOVEDIR) && !close(root) && !rmdir(path));

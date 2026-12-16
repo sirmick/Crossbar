@@ -3,6 +3,11 @@
 #include "publication.h"
 #include "../shared/l2_config.h"
 
+#ifdef SIM_L2_RAM
+#include "apply.h"
+enum { SIM_APPLIED=10, SIM_CONFIRM=11 };
+#endif
+
 /* Single enrolled peer. L2 and a nonzero TFTP port are mutually exclusive. */
 struct delivery {
 	const char *iface, *registry_path, *device;
@@ -16,6 +21,9 @@ struct delivery {
 	uint64_t expires, next_query, deadline;
 	struct publication snapshot;
 	struct tftp *service;
+#ifdef SIM_L2_RAM
+	struct apply trial;
+#endif
 };
 
 struct l2_block {
@@ -25,7 +33,13 @@ struct l2_block {
 union l2_reply {
 	struct rc_revision revision;
 	struct l2_block data;
+#ifdef SIM_L2_RAM
+	struct rc_l2_get confirm;
+#endif
 };
+#ifdef SIM_L2_RAM
+bool delivery_arm(struct delivery *d);
+#endif
 size_t delivery_l2(struct delivery *d, const void *payload, size_t length,
                    union l2_reply *reply);
 void delivery_checkin(struct delivery *d, struct in_addr peer, const uint8_t *identity,

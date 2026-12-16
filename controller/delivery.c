@@ -68,6 +68,9 @@ void delivery_checkin(struct delivery *d, struct in_addr peer, const uint8_t *id
                       int provisioned, uint64_t expires)
 {
 	if (peer.s_addr!=d->peer.s_addr || milliseconds()>=d->expires) stop(d);
+#ifdef SIM_L2_RAM
+	if (!expires || milliseconds()>=d->expires) apply_interrupt(&d->trial);
+#endif
 	d->peer=peer;
 	d->identity=identity;
 	d->provisioned=provisioned;
@@ -149,8 +152,59 @@ int delivery_prepare(struct delivery *d, struct pollfd slots[2])
 	return timeout;
 }
 
+#ifdef SIM_L2_RAM
+/* One fresh fixture per operator action. Never reload the target on QUERY. */
+bool delivery_arm(struct delivery *d)
+{
+	if (!d->l2 || d->port || d->trial.id || !eligible(d,milliseconds()) ||
+	    publication_load(d->dir,d->mac,d->key,1,&d->snapshot) ||
+	    d->snapshot.revision!=1 || !eligible(d,milliseconds()) ||
+	    !publication_current(d->dir,&d->snapshot)) return false;
+	uint64_t now=milliseconds();
+	return now<d->expires && apply_publish(&d->trial,&d->snapshot) &&
+	       apply_start(&d->trial,1,APPLY_L2,now,false)==1;
+}
+
+static bool pending(struct delivery *d)
+{
+	struct apply *a=&d->trial;
+	uint64_t now=milliseconds();
+	apply_tick(a,now);
+	if (a->status!=APPLY_PENDING) return false;
+	if (d->l2 && !d->port && eligible(d,now) &&
+	    publication_current(d->dir,&a->desired)) {
+		now=milliseconds();
+		apply_tick(a,now);
+		if (now<d->expires && a->status==APPLY_PENDING) return true;
+	}
+	apply_interrupt(a);
+	stop(d);
+	return false;
+}
+
+/* The transfer can close before the independent Apply deadline. Only
+ * a complete sequence of DATA replies can precede APPLIED. */
+static size_t confirm(struct delivery *d, const void *payload, union l2_reply *reply)
+{
+	struct rc_l2_get applied=d->expected;
+	if (applied.block*RC_L2_BLOCK<d->snapshot.length) return 0;
+	applied.block=0;
+	applied.control.p.kind=SIM_APPLIED;
+	if (memcmp(payload,&applied,sizeof applied) ||
+	    !apply_response(&d->trial,applied.control.p.seq[1],APPLY_L2,milliseconds()))
+		return 0;
+	stop(d);
+	reply->confirm=applied;
+	reply->confirm.control.p.kind=SIM_CONFIRM;
+	return sizeof applied;
+}
+#endif
+
 void delivery_step(struct delivery *d)
 {
+#ifdef SIM_L2_RAM
+	if (!pending(d)) return;
+#endif
 	if (!d->deadline || !current(d,milliseconds()) || d->l2) return;
 	struct pollfd slots[2];
 	uint64_t now=milliseconds();
@@ -166,6 +220,9 @@ size_t delivery_l2(struct delivery *d, const void *payload, size_t length,
                    union l2_reply *reply)
 {
 	static const uint8_t zero[RC_KEY];
+#ifdef SIM_L2_RAM
+	if (!pending(d)) return 0;
+#endif
 	uint64_t now=milliseconds();
 	if (!d->l2 || d->port || now>=d->expires) return 0;
 	struct publication *pub=&d->snapshot;
@@ -177,6 +234,9 @@ size_t delivery_l2(struct delivery *d, const void *payload, size_t length,
 		if (now<d->next_query || !RC_VALID(p) || p->kind!=RC_QUERY ||
 		    memcmp(q.control.mac,d->mac,6) || memcmp(p->key,d->key,RC_KEY) ||
 		    memcmp(p->reserved,zero,6) || memcmp(q.revision,zero,8)) return 0;
+#ifdef SIM_L2_RAM
+		if (expected->control.p.kind || p->seq[0] || p->seq[1]!=1) return 0;
+#endif
 		/* One query per attempt. A duplicate cannot extend the window
 		 * or switch the snapshot underneath outstanding GETs. */
 		if (d->deadline && now<d->deadline &&
@@ -184,8 +244,10 @@ size_t delivery_l2(struct delivery *d, const void *payload, size_t length,
 		     !memcmp(p->seq,expected->control.p.seq,2))) return 0;
 		d->next_query=now+1000;
 		stop(d);
-		if (!eligible(d,now) || publication_load(d->dir,d->mac,d->key,1,pub) ||
-		    memcmp(q.machine,pub->machine,RC_MACHINE_LEN) ||
+#ifndef SIM_L2_RAM
+		if (!eligible(d,now) || publication_load(d->dir,d->mac,d->key,1,pub)) return 0;
+#endif
+		if (memcmp(q.machine,pub->machine,RC_MACHINE_LEN) ||
 		    memcmp(q.build,pub->build,RC_BUILD_LEN)) return 0;
 		d->deadline=now+15000;
 		if (!current(d,milliseconds())) return 0;
@@ -196,6 +258,11 @@ size_t delivery_l2(struct delivery *d, const void *payload, size_t length,
 		d->repeats=0;
 		return sizeof reply->revision;
 	}
+#ifdef SIM_L2_RAM
+	if (length==sizeof *expected &&
+	    ((const uint8_t *)payload)[offsetof(struct rc_l2_get,control.p.kind)]==SIM_APPLIED)
+		return confirm(d,payload,reply);
+#endif
 	if (length!=sizeof *expected || !d->deadline) return 0;
 	struct rc_l2_get get;
 	memcpy(&get,payload,sizeof get);
