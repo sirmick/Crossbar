@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 66
+revision = 75
 legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automatic retries"
 
 [[node]]
@@ -223,8 +223,8 @@ legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automati
   parent = "M3E"
   needs = ["M3ER"]
   body = "Keep one desired and last confirmed snapshot plus current outcome. No historic tickets, grants or unattended retry. Bound ambiguous failures. C11 host and MIPS tests."
-  state = "active"
-  revision = 66
+  state = "reported"
+  revision = 74
 
 [[node]]
   id = "M3EF"
@@ -233,8 +233,8 @@ legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automati
   parent = "M3E"
   needs = ["M3ER"]
   body = "Isolated receipt, strict validation, exact offered bytes, real scheduler costs. No tickets or startup writes."
-  state = "active"
-  revision = 66
+  state = "done"
+  revision = 75
 
 [[node]]
   id = "M3EH"
