@@ -31,11 +31,11 @@ int main(int argc, char **argv)
 	assert(fd>=0 && read(fd,key,sizeof key)==RC_KEY);
 	close(fd);
 	struct publication out;
-	if (publication_load(dir,mac,key,&out)) return 1;
+	if (publication_load(dir,mac,key,0,&out)) return 1;
 	assert(publication_current(dir,&out));
 	mac[5]++;
 	struct publication wrong;
-	assert(publication_load(dir,mac,key,&wrong)==-1);
+	assert(publication_load(dir,mac,key,0,&wrong)==-1);
 	printf("%s %s %" PRIu64 " %zu\n",out.machine,out.build,out.revision,out.length);
 	fwrite(out.digest,1,sizeof out.digest,stdout);
 	fwrite(out.data,1,out.length,stdout);

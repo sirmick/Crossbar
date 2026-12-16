@@ -25,12 +25,14 @@ static int valid_target(const struct published *file)
 	       ==strlen(build);
 }
 
-static void binding(const uint8_t mac[6], const uint8_t key[RC_KEY], uint8_t out[32])
+static void binding(const uint8_t mac[6], const uint8_t key[RC_KEY], int l2, uint8_t out[32])
 {
-	uint8_t input[6+RC_KEY];
+	/* Preserve M3D bindings verbatim. Separate L2 even if a mode changes. */
+	uint8_t input[6+RC_KEY+2];
 	memcpy(input,mac,6);
 	memcpy(input+6,key,RC_KEY);
-	sha256(input,sizeof input,out);
+	memcpy(input+6+RC_KEY,"l2",2);
+	sha256(input,6+RC_KEY+(l2 ? 2 : 0),out);
 }
 
 static void checksum(const struct published *file, size_t size, uint8_t out[32])
@@ -39,7 +41,7 @@ static void checksum(const struct published *file, size_t size, uint8_t out[32])
 }
 
 size_t publication_pack(struct published *file, const uint8_t mac[6],
-                        const uint8_t key[RC_KEY], uint64_t revision,
+                        const uint8_t key[RC_KEY], int l2, uint64_t revision,
                         const char *machine, const char *build,
                         const uint8_t *data, size_t length)
 {
@@ -50,7 +52,7 @@ size_t publication_pack(struct published *file, const uint8_t mac[6],
 	memcpy(file->machine,machine,strlen(machine));
 	memcpy(file->build,build,strlen(build));
 	if (!valid_target(file)) return 0;
-	binding(mac,key,file->binding);
+	binding(mac,key,l2,file->binding);
 	for (int i=7;i>=0;i--,revision>>=8) file->revision[i]=revision;
 	memcpy(file->data,data,length);
 	checksum(file,HEADER_SIZE+length,file->checksum);
@@ -126,14 +128,14 @@ int publication_newer(int dir, uint64_t revision)
 }
 
 int publication_load(int dir, const uint8_t mac[6], const uint8_t key[RC_KEY],
-                     struct publication *out)
+                     int l2, struct publication *out)
 {
 	struct published file;
 	struct stat st;
 	uint64_t revision;
 	if (read_file(dir,&file,&st,&revision)!=1) return -1;
 	uint8_t expected[32];
-	binding(mac,key,expected);
+	binding(mac,key,l2,expected);
 	if (memcmp(expected,file.binding,sizeof expected)) return -1;
 	out->stamp=st;
 	out->revision=revision;

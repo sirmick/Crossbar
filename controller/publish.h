@@ -12,7 +12,7 @@ struct published {
 #define PUBLISHED "published"
 
 size_t publication_pack(struct published *file, const uint8_t mac[6],
-                        const uint8_t key[RC_KEY], uint64_t revision,
+                        const uint8_t key[RC_KEY], int l2, uint64_t revision,
                         const char *machine, const char *build,
                         const uint8_t *data, size_t length);
 int publication_newer(int dir, uint64_t revision);

@@ -9,7 +9,7 @@ PUBLISH_HEADERS = publication.h publish.h sha256.h ../shared/sha256_core.h \
 	../shared/revision.h \
 	../shared/controller.h ../shared/tftp.h
 DAEMON_SRC = rtlpgd.c delivery.c tftp.c $(PUBLISH_READER)
-build/rtlpgd: $(DAEMON_SRC) delivery.h $(PUBLISH_HEADERS)
+build/rtlpgd: $(DAEMON_SRC) delivery.h ../shared/l2_config.h $(PUBLISH_HEADERS)
 	mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(DAEMON_SRC) $(LDFLAGS)
 
@@ -100,3 +100,16 @@ build/sim-apply.so: sim_apply.c apply.c apply.h sha256.c $(PUBLISH_HEADERS)
 .PHONY: test-apply-bridge
 test-apply-bridge: build/sim-apply.so
 	python3 -B sim_apply.py
+
+L2_TEST_SRC = l2_test.c delivery.c tftp.c $(PUBLISH_READER)
+.PHONY: test-l2 test-l2-mips
+test-l2:
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o build/l2-test $(L2_TEST_SRC) $(LDFLAGS)
+	build/l2-test
+
+test-l2-mips:
+	test "$(words $(PUBLISH_TC))" = 1
+	mkdir -p build
+	$(PUBLISH_TC)/bin/mips-openwrt-linux-gcc $(CFLAGS) -o build/l2-test-mips $(L2_TEST_SRC)
+	qemu-mips -L $(PUBLISH_TC) build/l2-test-mips

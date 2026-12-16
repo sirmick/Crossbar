@@ -14,7 +14,7 @@ struct publication {
 	struct stat stamp;
 };
 int publication_load(int dir, const uint8_t mac[6], const uint8_t key[RC_KEY],
-                     struct publication *out);
+                     int l2, struct publication *out);
 /* 1 only if the loaded private file is still current. Never reload in place. */
 int publication_current(int dir, const struct publication *loaded);
 #endif
