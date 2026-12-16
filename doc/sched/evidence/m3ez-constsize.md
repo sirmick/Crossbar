@@ -55,6 +55,13 @@ IDs, RC1 ordering and help traversal stay unchanged. Regenerate the tables
 and rebuild the reader together. No new library, packing ABI or change to
 the supported ID width.
 
+Before adoption, add a generator regression that checks the configuration
+prefix and each object's first index against the actual field IDs. Include
+action placeholders and zero state IDs. Independent review reconstructed
+all 282 fields across 44 objects for the four compact build pairs. Matching
+default.cfg alone only checks the Python-generated defaults. It cannot
+establish that the C reader uses the correct indices.
+
 Gross prediction from 187 redundant state IDs is 187 B. Measured table
 cost is 282 × 5 + 95 = 1505 B, with om_gen.rel now 0x1f27 (7975 B).
 The reader adds 61 B in om/om.rel (KeepLink 0x5a10 to 0x5a4d,

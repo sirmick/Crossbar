@@ -59,6 +59,11 @@ RESIDENT_SRCS in Makefile moves the directly callable receiver from
 BANKED to CSEG. Its digest and OM callees retain banked entry points.
 Repeat the four builds above without the optional rebalancer.
 
+Do not combine this relocation with f2012c8c as tested. Resident code
+can run with any switched bank active. The placer cannot co-locate a
+resident caller with a switched target. Keep DIGEST_CALL banked for
+this variant and check the linked addresses with check_cross_bank.py.
+
 | Board | Profile | Bank bytes free | Total free | Common left to gate |
 |---|---|---|---:|---:|
 | KeepLink | routedram | 332/368/358 | 1058 | 534 |

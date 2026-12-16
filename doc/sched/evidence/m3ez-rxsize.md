@@ -45,7 +45,10 @@ boards and variants. XDATA is used bytes. Gate limits are 90/8/3,
   a nested LCALL around sched_ticks (2 return bytes). The result lives
   across the post-step retry check with two extra register pushes.
   Allow for 4 extra transient stack bytes there and call latency near
-  a tick edge. Linked stack capacity cannot establish peak usage.
+  a tick edge. On both boards and both transports, agent.asm also
+  pushes ar7 and ar6 across the post-step eligible() call. These two
+  bytes are live at a different point. Do not add them to the four
+  above. Measure both paths when checking peak stack use.
 - Factoring the DHCP readiness ternary in eligible and controller_udp
   into a static uint8_t function on top of the retained changes saved
   another 24 bytes routed but cost 24 on Ethernet. Dropped to avoid
