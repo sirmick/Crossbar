@@ -18,6 +18,7 @@ static void stop(struct delivery *d)
 {
 	tftp_stop(d->service);
 	d->service=NULL;
+	d->deadline=0;
 }
 
 static int same_directory(int parent, const char *name, int fd)
@@ -54,7 +55,8 @@ static int eligible(struct delivery *d, uint64_t now)
 	    same_directory(d->registry,d->device,d->dir) &&
 	    absent(d->dir,"pending") && absent(d->dir,"discovered") &&
 	    matches(d->dir,"passkey",d->key,RC_KEY) &&
-	    (d->provisioned ? matches(d->dir,"mode","static",6) :
+	    (d->l2 ? matches(d->dir,"mode","l2",2) :
+	     d->provisioned ? matches(d->dir,"mode","static",6) :
 	     (matches(d->dir,"mode","udp",3) &&
 	      matches(d->registry,"controller-id",d->identity,6)))) return 1;
 	d->expires=0;
@@ -74,10 +76,29 @@ void delivery_checkin(struct delivery *d, struct in_addr peer, const uint8_t *id
 
 static int current(struct delivery *d, uint64_t now)
 {
-	if (!d->service || !eligible(d,now)) return 0;
-	if (now<d->deadline && publication_current(d->dir,&d->snapshot)==1) return 1;
+	if (!d->deadline || !eligible(d,now)) return 0;
+	if (now<d->deadline && publication_current(d->dir,&d->snapshot)==1) {
+		/* Reads can block past the offer or check-in deadline. */
+		now=milliseconds();
+		if (now<d->deadline && now<d->expires) return 1;
+	}
 	stop(d);
 	return 0;
+}
+
+static struct rc_revision offer(const struct delivery *d, const struct rc_query *q)
+{
+	const struct publication *pub=&d->snapshot;
+	struct rc_revision reply={.offer=*q};
+	reply.offer.control.p.kind=RC_REVISION;
+	memset(reply.offer.control.p.key,0,RC_KEY);
+	for (unsigned i=0;i<8;i++) reply.offer.revision[7-i]=pub->revision>>(8*i);
+	reply.length[0]=pub->length>>8;
+	reply.length[1]=pub->length;
+	reply.port[0]=d->port>>8;
+	reply.port[1]=d->port;
+	memcpy(reply.digest,pub->digest,sizeof reply.digest);
+	return reply;
 }
 
 void delivery_query(struct delivery *d, int udp, const struct sockaddr_in *source,
@@ -98,7 +119,7 @@ void delivery_query(struct delivery *d, int udp, const struct sockaddr_in *sourc
 	struct publication *pub=&d->snapshot;
 	/* Repeated offers share the original deadline and transfer. */
 	if (!current(d,now) && (!d->expires ||
-	    publication_load(d->dir,d->mac,d->key,pub))) return;
+	    publication_load(d->dir,d->mac,d->key,0,pub))) return;
 	if (revision>=pub->revision || memcmp(q->machine,pub->machine,RC_MACHINE_LEN) ||
 	    memcmp(q->build,pub->build,RC_BUILD_LEN)) {
 		stop(d);
@@ -110,15 +131,7 @@ void delivery_query(struct delivery *d, int udp, const struct sockaddr_in *sourc
 		d->deadline=now+15000;
 	}
 	if (!current(d,milliseconds())) return;
-	struct rc_revision reply={.offer=*q};
-	reply.offer.control.p.kind=RC_REVISION;
-	memset(reply.offer.control.p.key,0,RC_KEY);
-	for (unsigned i=0;i<8;i++) reply.offer.revision[7-i]=pub->revision>>(8*i);
-	reply.length[0]=pub->length>>8;
-	reply.length[1]=pub->length;
-	reply.port[0]=d->port>>8;
-	reply.port[1]=d->port;
-	memcpy(reply.digest,pub->digest,sizeof reply.digest);
+	struct rc_revision reply=offer(d,q);
 	if (sendto(udp,&reply,sizeof reply,0,(const void *)source,sizeof *source)!=sizeof reply)
 		stop(d);
 }
@@ -138,11 +151,71 @@ int delivery_prepare(struct delivery *d, struct pollfd slots[2])
 
 void delivery_step(struct delivery *d)
 {
-	if (!d->service || !current(d,milliseconds())) return;
+	if (!d->deadline || !current(d,milliseconds()) || d->l2) return;
 	struct pollfd slots[2];
 	uint64_t now=milliseconds();
 	int active=tftp_prepare(d->service,slots,now)>=0;
 	/* Release the listener on completion, client error or retry exhaustion. */
 	if (now>=d->expires || now>=d->deadline || tftp_step(d->service,now)<0 ||
 	    (active && tftp_prepare(d->service,slots,now)<0)) stop(d);
+}
+
+/* rtlpgd checks both Ethernet addresses on its interface-bound socket.
+ * Keep the last GET repeatable even when it requested the final block. */
+size_t delivery_l2(struct delivery *d, const void *payload, size_t length,
+                   union l2_reply *reply)
+{
+	static const uint8_t zero[RC_KEY];
+	uint64_t now=milliseconds();
+	if (!d->l2 || d->port || now>=d->expires) return 0;
+	struct publication *pub=&d->snapshot;
+	struct rc_l2_get *expected=&d->expected;
+	if (length==sizeof(struct rc_query)) {
+		struct rc_query q;
+		memcpy(&q,payload,sizeof q);
+		const struct rc_packet *p=&q.control.p;
+		if (now<d->next_query || !RC_VALID(p) || p->kind!=RC_QUERY ||
+		    memcmp(q.control.mac,d->mac,6) || memcmp(p->key,d->key,RC_KEY) ||
+		    memcmp(p->reserved,zero,6) || memcmp(q.revision,zero,8)) return 0;
+		/* One query per attempt. A duplicate cannot extend the window
+		 * or switch the snapshot underneath outstanding GETs. */
+		if (d->deadline && now<d->deadline &&
+		    (expected->block*RC_L2_BLOCK<pub->length ||
+		     !memcmp(p->seq,expected->control.p.seq,2))) return 0;
+		d->next_query=now+1000;
+		stop(d);
+		if (!eligible(d,now) || publication_load(d->dir,d->mac,d->key,1,pub) ||
+		    memcmp(q.machine,pub->machine,RC_MACHINE_LEN) ||
+		    memcmp(q.build,pub->build,RC_BUILD_LEN)) return 0;
+		d->deadline=now+15000;
+		if (!current(d,milliseconds())) return 0;
+		reply->revision=offer(d,&q);
+		*expected=(struct rc_l2_get){.control=reply->revision.offer.control};
+		expected->control.p.kind=RC_L2_GET;
+		memcpy(expected->revision,reply->revision.offer.revision,8);
+		d->repeats=0;
+		return sizeof reply->revision;
+	}
+	if (length!=sizeof *expected || !d->deadline) return 0;
+	struct rc_l2_get get;
+	memcpy(&get,payload,sizeof get);
+	if (memcmp(&get,expected,offsetof(struct rc_l2_get,block))) return 0;
+	size_t offset=get.block*RC_L2_BLOCK;
+	if (offset>=pub->length) return 0;
+	if (get.block==expected->block) {
+		expected->block++;
+		d->repeats=2;
+	} else if (get.block+1==expected->block && d->repeats) {
+		d->repeats--;
+	} else return 0;
+	if (!current(d,milliseconds())) return 0;
+	size_t n=pub->length-offset;
+	if (n>RC_L2_BLOCK) n=RC_L2_BLOCK;
+	struct l2_block *data=&reply->data;
+	data->header.header=get;
+	data->header.header.control.p.kind=RC_L2_DATA;
+	data->header.length[0]=n>>8;
+	data->header.length[1]=n;
+	memcpy(data->bytes,pub->data+offset,n);
+	return sizeof data->header+n;
 }

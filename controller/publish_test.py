@@ -153,6 +153,15 @@ with tempfile.TemporaryDirectory(dir="build") as tmp:
     check(args(4), False)
     mode.write_bytes(b"static")
     controller.unlink()
+    l2 = [*runner, publisher, "--l2", root, mac, machine, "v1-l2", "5"]
+    check(l2, False)
+    mode.write_bytes(b"l2")
+    check(args(5), False)
+    check(l2)
+    check(l2, False)
+    check(load, False)  # Routed reader cannot consume an Ethernet publication.
+    mode.write_bytes(b"static")
+    check(args(5), False)
     target = maximum, "SWGT024_V2_0_UNMANAGED", "a" * 31
     check(args(*target))
     assert check(load) == expected(*target)

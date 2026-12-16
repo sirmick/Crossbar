@@ -53,7 +53,7 @@ static int absent(int dir, const char *name)
 	return fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)<0 && errno==ENOENT;
 }
 
-static int enrolled(int root, int dir, uint8_t key[RC_KEY])
+static int enrolled(int root, int dir, int l2, uint8_t key[RC_KEY])
 {
 	uint8_t mode[6], id[6];
 	if (read_private(dir,"passkey",key,RC_KEY)!=RC_KEY) return 0;
@@ -61,6 +61,7 @@ static int enrolled(int root, int dir, uint8_t key[RC_KEY])
 		if (!isdigit(key[i]) && (key[i]<'a' || key[i]>'f')) return 0;
 	if (!absent(dir,"pending") || !absent(dir,"discovered")) return 0;
 	int n=read_private(dir,"mode",mode,sizeof mode);
+	if (l2) return n==2 && !memcmp(mode,"l2",2);
 	if (n==3 && !memcmp(mode,"udp",3))
 		return read_private(root,"controller-id",id,6)==6 && (id[0]&3)==2;
 	return n==6 && !memcmp(mode,"static",6);
@@ -86,7 +87,7 @@ static int commit(int dir, const struct published *file, size_t size)
 	return 1;
 }
 
-static int publish(char **args)
+static int publish(char **args, int l2)
 {
 	char id[13], *end;
 	uint8_t mac[6], key[RC_KEY];
@@ -99,7 +100,7 @@ static int publish(char **args)
 	if (root<0) return 0;
 	int dir=open_private(root,id,1);
 	/* These descriptors and the lock live until the CLI exits. */
-	if (dir<0 || flock(dir,LOCK_EX) || !enrolled(root,dir,key) ||
+	if (dir<0 || flock(dir,LOCK_EX) || !enrolled(root,dir,l2,key) ||
 	    !publication_newer(dir,revision)) return 0;
 	int fd=open_private(dir,"config.om",0);
 	if (fd<0) return 0;
@@ -109,18 +110,19 @@ static int publish(char **args)
 	const uint8_t *data=compile_config(args[3],in,&length);
 	if (fclose(in) || !data) return 0;
 	struct published file;
-	size_t size=publication_pack(&file,mac,key,revision,args[3],args[4],data,length);
+	size_t size=publication_pack(&file,mac,key,l2,revision,args[3],args[4],data,length);
 	return size && commit(dir,&file,size);
 }
 
 int main(int argc, char **argv)
 {
-	if (argc!=6) {
-		fprintf(stderr,"usage: rtlpg-publish REGISTRY SWITCH-MAC MACHINE BUILD REVISION\n");
+	int l2=argc==7 && !strcmp(argv[1],"--l2");
+	if (argc!=6+l2) {
+		fprintf(stderr,"usage: rtlpg-publish [--l2] REGISTRY SWITCH-MAC MACHINE BUILD REVISION\n");
 		return 2;
 	}
 	umask(077);
-	if (!publish(argv)) {
+	if (!publish(argv+l2,l2)) {
 		fprintf(stderr,"cannot confirm publication\n");
 		return 1;
 	}

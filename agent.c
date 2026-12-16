@@ -188,14 +188,23 @@ static void receive(const __xdata struct rc_packet *p, const __xdata uint8_t *pe
 	}
 }
 
+#ifdef CONFIG_RX_L2
+static void l2_receive(__xdata uint8_t *payload, uint16_t len);
+#endif
+
 void controller_rx(void) __banked
 {
 	/* CPU and 802.1Q tags precede the EtherType on RX. */
 	__xdata struct rc_packet *p = (__xdata struct rc_packet *)(uip_buf + 14 + RTL_TAG_SIZE + VLAN_TAG_SIZE);
-	if (changing() || conn || uip_len != 14 + RTL_TAG_SIZE + VLAN_TAG_SIZE + sizeof(*p) ||
+	if (changing() || conn ||
 	    (uip_buf[6] & 1) || memcmp(uip_buf, uip_ethaddr.addr, 6))
 		return;
-	receive(p, uip_buf + 6);
+	if (uip_len == 14 + RTL_TAG_SIZE + VLAN_TAG_SIZE + sizeof(*p))
+		receive(p, uip_buf + 6);
+#ifdef CONFIG_RX_L2
+	else if (uip_len >= 14 + RTL_TAG_SIZE + VLAN_TAG_SIZE && !memcmp(uip_buf + 6, RUN.peer, 6))
+		l2_receive((__xdata uint8_t *)p, uip_len - (14 + RTL_TAG_SIZE + VLAN_TAG_SIZE));
+#endif
 }
 
 static void packet(__xdata struct rc_packet *p)
@@ -217,10 +226,14 @@ static void packet(__xdata struct rc_packet *p)
 	waiting = 1;
 }
 
-#ifdef CONFIG_RX_ROUTED
+#ifdef CONFIG_RX_NETWORK
 #include "config_rx.h"
 #include "shared/revision.h"
+#ifdef CONFIG_RX_L2
+#include "shared/l2_config.h"
+#else
 #include "shared/tftp.h"
+#endif
 #include "version.h"
 #include "sched.h"
 
@@ -230,24 +243,39 @@ _Static_assert(sizeof(RX_MACHINE) <= RC_MACHINE_LEN && sizeof(VERSION_SW) <= RC_
 /* Only rtlsim writes request 1. No activation or automatic restart. */
 volatile __xdata uint8_t sim_job;
 __xdata uint16_t sim_result;
+static __xdata struct rc_query query;
+static __xdata struct cfg_rx_offer snapshot;
+static __xdata uint8_t phase, retries;
+/* 200 Hz modulo time. Both intervals are below the signed half range. */
+static __xdata uint16_t attempt, deadline, retry_at;
+#ifdef CONFIG_RX_L2
+enum { IDLE, OFFER, GET, DATA, VALIDATE, DRAIN };
+static __xdata struct rc_l2_get expected;
+static __xdata uint8_t l2_peer[6];
+_Static_assert(14 + sizeof(struct rc_query) <= CTL_FRAME_MAX, "L2 query too large");
+#else
 __xdata struct uip_udp_conn * __xdata transfer;
 __xdata uint8_t rrq_sent;
 enum { IDLE, QUERY, OFFER, RRQ, FIRST, DATA, VALIDATE, DRAIN };
-static __xdata uint8_t phase, retries, ack_budget;
-/* 200 Hz modulo time. Both intervals are below the signed half range. */
-static __xdata uint16_t attempt, deadline, retry_at, listener;
+static __xdata uint8_t ack_budget;
+static __xdata uint16_t listener;
 static __xdata uip_ipaddr_t local;
-static __xdata struct rc_query query;
-static __xdata struct cfg_rx_offer snapshot;
 static __code const uint8_t rrq[] = "\0\1" TFTP_NAME "\0octet";
+#endif
 
 static uint8_t eligible(void)
 {
-	if (sim_job != 2 || !alive || !conn || changing() || !RUN.address[0] || !RUN.passkey[0] ||
+	if (sim_job != 2 || !alive || changing() || !RUN.passkey[0] ||
+#ifdef CONFIG_RX_L2
+	    conn || RUN.address[0] || memcmp(l2_peer, RUN.peer, 6) ||
+#else
+	    !conn || !RUN.address[0] ||
 	    !(local[0] | local[1]) ||
 	    (dhcp_state.state != DHCP_OFF ? dhcp_state.conn->zero_src :
 	     cfg_run.mgmt.mode == E_MGMTMODE_DHCP) ||
-	    !uip_ipaddr_cmpx(local, uip_hostaddr) || !routed_ready() ||
+	    !uip_ipaddr_cmpx(local, uip_hostaddr) ||
+#endif
+	    !receipt_ready() ||
 	    (int16_t)(sched_ticks() - deadline) >= 0)
 		return 0;
 	return 1;
@@ -260,20 +288,78 @@ static void revision(__xdata struct rc_revision *r)
 	if (memcmp(r, &query, sizeof(query) - 8) ||
 	    !memcmp(r->offer.revision, query.revision, 8))
 		return;
+#ifdef CONFIG_RX_L2
+	if (r->port[0] || r->port[1])
+		return;
+	snapshot.mode = CFG_RX_ETH;
+#else
 	listener = ((uint16_t)r->port[0] << 8) | r->port[1];
 	if (listener < 1024 || listener == RC_PORT || listener == RC_CLIENT_PORT)
 		return;
 	snapshot.mode = CFG_RX_TFTP;
+#endif
 	snapshot.length = ((uint16_t)r->length[0] << 8) | r->length[1];
 	memcpy(snapshot.digest, r->digest, sizeof(snapshot.digest));
 	if (!cfg_rx_begin(&snapshot))
 		return;
-	cfg_rx_in.mode = CFG_RX_TFTP;
+	cfg_rx_in.mode = snapshot.mode;
+#ifdef CONFIG_RX_L2
+	memcpy(&expected.control, &query.control, sizeof(expected.control));
+	expected.control.p.kind = RC_L2_DATA;
+	memcpy(expected.revision, r->offer.revision, 8);
+	expected.block = 0;
+	phase = GET;
+#else
 	phase = RRQ;
 	retries = 2;
 	ack_budget = 45; /* nine blocks, each with up to four retransmits */
+#endif
 }
 
+#ifdef CONFIG_RX_L2
+/* Keep the expected echo credential-free. M1 has independent sequencing,
+ * and reapplying the binding clears alive before a new check-in. */
+static void l2_send(uint8_t kind)
+{
+	__xdata uint8_t *eth = ctl_buf + RTL_FRAME_DESC_SIZE;
+	__xdata struct rc_datagram *d = (__xdata struct rc_datagram *)(eth + 14);
+	memcpy(eth, RUN.peer, 6);
+	memcpy(eth + 6, uip_ethaddr.addr, 6);
+	eth[12] = RC_TYPE >> 8;
+	eth[13] = (uint8_t)RC_TYPE;
+	if (kind == RC_QUERY) {
+		memcpy(d, &query, sizeof(query));
+		memcpy(d->p.key, RUN.passkey, RC_KEY);
+		ctl_len = 14 + sizeof(query);
+	} else {
+		memcpy(d, &expected, sizeof(expected));
+		ctl_len = 14 + sizeof(expected);
+	}
+	d->p.kind = kind;
+	ctl_output();
+}
+
+static void l2_receive(__xdata uint8_t *payload, uint16_t len)
+{
+	__xdata struct rc_l2_data *d = (__xdata struct rc_l2_data *)payload;
+	if (phase == OFFER && len == sizeof(struct rc_revision) && eligible()) {
+		revision((__xdata struct rc_revision *)payload);
+		return;
+	}
+	if (phase != DATA || len <= sizeof(*d) || len > sizeof(*d) + RC_L2_BLOCK ||
+	    memcmp(&d->header, &expected, sizeof(expected)) || !eligible())
+		return;
+	cfg_rx_in.length = len - sizeof(*d);
+	if (cfg_rx_in.length != (((uint16_t)d->length[0] << 8) | d->length[1]))
+		return;
+	cfg_rx_in.number = expected.block;
+	cfg_rx_in.data = payload + sizeof(*d);
+	if (cfg_rx_data()) {
+		expected.block++;
+		phase = expected.block * RC_L2_BLOCK >= snapshot.length ? VALIDATE : GET;
+	}
+}
+#else
 static void routed_udp(void)
 {
 	__xdata uint8_t *p = uip_appdata;
@@ -330,8 +416,9 @@ static void routed_udp(void)
 	p[1] = 4;
 	uip_udp_send(4);
 }
+#endif
 
-void routed_tick(void) __banked
+void receipt_tick(void) __banked
 {
 	static __xdata uint16_t result;
 	if (!phase) {
@@ -340,7 +427,11 @@ void routed_tick(void) __banked
 		sim_job = 2;
 		sim_result = 0;
 		deadline = sched_ticks() + 15u * 200;
+#ifdef CONFIG_RX_L2
+		memcpy(l2_peer, RUN.peer, 6);
+#else
 		uip_ipaddr_copy(local, uip_hostaddr);
+#endif
 		if (!eligible())
 			goto failed;
 		memset(&query, 0, sizeof(query));
@@ -350,14 +441,38 @@ void routed_tick(void) __banked
 		query.control.p.kind = RC_REVISION;
 		query.control.p.seq[0] = ++attempt >> 8;
 		query.control.p.seq[1] = attempt;
+#ifdef CONFIG_RX_ROUTED
 		memcpy(query.control.p.reserved, RUN.peer, 6);
+#endif
 		memcpyc(query.machine, (const __code uint8_t *)RX_MACHINE, sizeof(RX_MACHINE));
 		memcpyc(query.build, (const __code uint8_t *)VERSION_SW, sizeof(VERSION_SW));
+#ifdef CONFIG_RX_L2
+		l2_send(RC_QUERY);
+		phase = OFFER;
+#else
 		phase = QUERY;
+#endif
 		return;
 	}
 	if (phase == DRAIN || !eligible())
 		goto failed;
+#ifdef CONFIG_RX_L2
+	if (phase == OFFER)
+		return;
+	if (phase == GET)
+		retries = 2;
+	else if (phase == DATA && (int16_t)(sched_ticks() - retry_at) >= 0) {
+		if (!retries)
+			goto failed;
+		retries--;
+		phase = GET;
+	}
+	if (phase == GET) {
+		l2_send(RC_L2_GET);
+		retry_at = sched_ticks() + 200;
+		phase = DATA;
+	}
+#else
 	if (phase < RRQ)
 		return;
 	if (!transfer) {
@@ -369,10 +484,15 @@ void routed_tick(void) __banked
 		retries--;
 		phase = RRQ;
 	}
+#endif
 	result = cfg_rx_step();
 	if (!result)
 		goto failed;
-	if (result == 1 || (int16_t)(sched_ticks() - retry_at) < 0)
+#ifdef CONFIG_RX_ROUTED
+	if ((int16_t)(sched_ticks() - retry_at) < 0)
+		return;
+#endif
+	if (result == 1)
 		return;
 	if (phase != VALIDATE || !eligible())
 		goto failed;
@@ -381,10 +501,12 @@ void routed_tick(void) __banked
 failed:
 	sim_result = 0;
 release:
+#ifdef CONFIG_RX_ROUTED
 	if (transfer) {
 		uip_udp_remove(transfer);
 		transfer = NULL;
 	}
+#endif
 	if (phase != DRAIN) {
 		cfg_rx_cancel();
 		phase = DRAIN;

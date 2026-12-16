@@ -24,6 +24,10 @@ struct frame {
 	struct rc_packet p;
 };
 _Static_assert(sizeof(struct frame) == 60, "untagged Ethernet");
+struct config_frame {
+	uint8_t dst[6], src[6], type[2];
+	union l2_reply payload;
+};
 static const uint8_t broadcast[6] = {255,255,255,255,255,255};
 
 static void die(const char *what)
@@ -200,9 +204,11 @@ int main(int argc,char **argv)
 	    sscanf(argv[2],"%2hhx:%2hhx:%2hhx:%2hhx:%2hhx:%2hhx%c",
 	           peer,peer+1,peer+2,peer+3,peer+4,peer+5,&extra)!=6 ||
 	    (peer[0]&1) || !memcmp(peer,(uint8_t[6]){0},6)) {
-		fprintf(stderr,"usage: rtlpgd INTERFACE SWITCH-MAC PRIVATE-DIR RUNTIME-DIR [BIND-IPV4 [TFTP-PORT]]\n");
+		fprintf(stderr,"usage: rtlpgd INTERFACE SWITCH-MAC PRIVATE-DIR RUNTIME-DIR [--l2-config | BIND-IPV4 [TFTP-PORT]]\n");
 		return 2;
 	}
+	int l2=argc>=6 && !strcmp(argv[5],"--l2-config");
+	if (l2 && argc!=6) return 2;
 	unsigned long port=0;
 	if (argc==7) {
 		port=strtoul(argv[6],NULL,10);
@@ -240,12 +246,16 @@ int main(int argc,char **argv)
 		fprintf(stderr,"inconsistent enrollment state\n");
 		return 1;
 	}
+	if (l2 && (mode==UDP || mode==STATIC_UDP || (owned && mode!=L2))) {
+		fprintf(stderr,"expected explicit L2 enrollment or new registry\n");
+		return 1;
+	}
 	if (owned && mode==UNBOUND) mode=L2; /* Existing M1 registry. */
 	uint8_t controller[6]={0};
 	int udp=-1;
 	struct delivery delivery={.iface=argv[1],.registry_path=argv[3],.device=id,
-		.registry=registry,.dir=dir,.port=port,.mac=peer,.key=key};
-	if (argc>=6) {
+		.registry=registry,.dir=dir,.port=port,.l2=l2,.mac=peer,.key=key};
+	if (argc>=6 && !l2) {
 		udp=udp_socket(argv[1],argv[5],&delivery);
 		controller_id(registry,controller,mode==UDP);
 	}
@@ -301,11 +311,25 @@ int main(int argc,char **argv)
 			}
 			p=&datagram->p;
 		} else {
-			ssize_t n=recv(s,&f,sizeof f,MSG_TRUNC);
+			uint8_t raw[ETH_HLEN+sizeof(struct rc_query)];
+			ssize_t n=recv(s,raw,sizeof raw,MSG_TRUNC);
 			if (n<0 && errno!=EINTR) die("recv");
-			if (n!=sizeof f || memcmp(peer,f.src,6) || f.type[0]!=(RC_TYPE>>8) ||
-			    f.type[1]!=(uint8_t)RC_TYPE ||
-			    memcmp(f.dst,f.p.kind==RC_DISCOVER?broadcast:self,6)) continue;
+			if (n<(ssize_t)sizeof f || n>(ssize_t)sizeof raw) continue;
+			memcpy(&f,raw,sizeof f);
+			if (memcmp(peer,f.src,6) || f.type[0]!=(RC_TYPE>>8) ||
+			    f.type[1]!=(uint8_t)RC_TYPE) continue;
+			if (n!=sizeof f) {
+				if (!l2 || memcmp(f.dst,self,6)) continue;
+				struct config_frame out={.type={RC_TYPE>>8,(uint8_t)RC_TYPE}};
+				size_t size=delivery_l2(&delivery,raw+ETH_HLEN,n-ETH_HLEN,&out.payload);
+				if (!size) continue;
+				memcpy(out.src,self,6);
+				memcpy(out.dst,peer,6);
+				if (sendto(s,&out,ETH_HLEN+size,MSG_DONTWAIT,(void*)&addr,sizeof addr)
+				    !=(ssize_t)(ETH_HLEN+size)) delivery.deadline=0;
+				continue;
+			}
+			if (memcmp(f.dst,f.p.kind==RC_DISCOVER?broadcast:self,6)) continue;
 			p=&f.p;
 		}
 		if (!RC_VALID(p) || now()==last_send[routed]) continue;
@@ -355,6 +379,9 @@ int main(int argc,char **argv)
 			memcpy(reply.src,self,6);
 			memcpy(reply.dst,peer,6);
 			sent=sendto(s,&reply,sizeof reply,0,(void*)&addr,sizeof addr);
+			if (l2 && response.kind==RC_ACK)
+				delivery_checkin(&delivery,(struct in_addr){0},zero,0,
+				                 sent==sizeof reply ? (seen+75)*1000 : 0);
 		}
 		if (sent<0) perror("sendto");
 		else last_send[routed]=now();
