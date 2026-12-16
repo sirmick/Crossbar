@@ -1,4 +1,4 @@
-"""M3EL/M3EX. Run one compact Ethernet simulation under sudo -n unshare --net."""
+"""M3EL/M3EX/M3EUL. Run one compact Ethernet simulation under sudo -n unshare --net."""
 import argparse
 import fcntl
 import hashlib
@@ -178,7 +178,7 @@ def arm(daemon):
     raise RuntimeError("daemon did not arm revision 1")
 
 
-def exercise(sim, tap, d, bins, machine, image, ram_case):
+def exercise(sim, tap, d, bins, machine, image, ram_case, save=False):
     sim.link(PHY, True)
     sim.nic_capture()
     transfer = None
@@ -202,6 +202,8 @@ def exercise(sim, tap, d, bins, machine, image, ram_case):
         if len(frame) != 60:
             if ram_case and transfer and job() == 7:
                 check(live_name() == NAME.encode(), "response before hostname apply")
+                if save and not outbound:
+                    no_flash()
                 return transfer.response(frame, outbound)
             check(transfer and job() == 2, "configuration outside requested job")
             return transfer.relay(frame, outbound)
@@ -261,12 +263,13 @@ def exercise(sim, tap, d, bins, machine, image, ram_case):
     mac = sim.peek("board_mac", 6)
     original = field("sys.hostname").encode()
     build = field("state.sys.version")
-    check(build.endswith("-l2ram" if ram_case else "-l2") and original != NAME.encode() and job() == 0,
+    suffix = "-l2save" if save else "-l2ram" if ram_case else "-l2"
+    check(build.endswith(suffix) and original != NAME.encode() and job() == 0,
           "unexpected boot state")
     device = d / "registry" / mac.hex()
     status = d / "run" / mac.hex()
     states = re.findall(r"^\s*(S_\w+),", (image.parent / "sched/sched_gen.h").read_text(), re.M)
-    flash = [i for i, name in enumerate(states) if name.startswith("S_FL_")]
+    flash = {name: i for i, name in enumerate(states) if name.startswith("S_FL_")}
     check(flash, "missing flash counters")
     base = sim.sym("sched_st_runs")[1]
     size = sim.sym("cfg_cand")[1] - sim.sym("cfg_run")[1]
@@ -276,9 +279,51 @@ def exercise(sim, tap, d, bins, machine, image, ram_case):
     def settings():
         return sim.peek("cfg_run", size), sim.peek("cfg_cand", size)
 
+    def flash_runs():
+        return {name: int.from_bytes(sim.peek(f"x:{base + 2*i}", 2), "little")
+                for name, i in flash.items()}
+
     def no_flash():
-        check(all(sim.peek(f"x:{base + 2*i}", 2) == bytes(2) for i in flash),
+        check(sim.peek("fl_kind", 1) == bytes(1) and not any(flash_runs().values()),
               "unexpected flash job")
+
+    def saved_once():
+        # Check completion before advancing the simulator for UART readback.
+        runs = flash_runs()
+        check(runs["S_FL_ERASE"] == runs["S_FL_DONE"] == 1 and
+              runs["S_FL_PROG"] and runs["S_FL_VERIFY"] and
+              sim.peek("fl_req", 1) == b"\x02" and  # FL_SAVE
+              sim.peek("fl_kind", 1) == b"\x00" and sim.peek("fl_finished", 1) == b"\x01",
+              "expected one completed FL_SAVE")
+        check(field("state.cfg.save") == "done" and field("state.cfg.dirty") == "off" and
+              field("state.cfg.saved_bytes") == "98", "save readback failed")
+
+    def reboot_offline(expected):
+        nonlocal original, transfer, checkin
+        original = NAME.encode()
+        transfer = checkin = None
+        sim.reset()
+        sim.link(PHY, True)
+        sim.nic_capture()
+        cli()
+        for _ in range(610):
+            pump(100)
+            check(job() == 0, "automatic trial after reboot")
+        check(checkin and checkin[0] == REGISTER, "missing M1 registration after reboot")
+        # Before the first ACK of this boot, the enrolled agent reports connecting.
+        check(field("state.controller.status") == "connecting" and
+              field("state.controller.acks") == "0", "unexpected controller contact")
+        check(field("state.cfg.format") == "ok" and field("state.cfg.load.skipped") == "0"
+              and field("state.cfg.saved_bytes") == "98" and field("state.cfg.dirty") == "off"
+              and field("state.cfg.apply") == "idle" and field("state.cfg.confirm_s") == "0"
+              and field("state.cfg.pending") == "0" and field("state.cfg.save") == "idle"
+              and "\nstate.cfg.boot_defaults \n" in cli("get state.cfg.boot_defaults"),
+              "unclean startup")
+        check(field("sys.hostname") == NAME and settings() == expected and job() == 0,
+              "offline settings or binding changed")
+        health()
+        no_flash()
+        print("offline reboot, 98 bytes, OM unchanged, no retry", flush=True)
 
     def unchanged():
         check(settings() == baseline, "running or candidate changed")
@@ -358,17 +403,24 @@ def exercise(sim, tap, d, bins, machine, image, ram_case):
             elapsed = reconnect(previous, applied, before)
         else:
             while job() == 7 and sim.time()[1] - applied < 62_000_000:
-                pump(100 if transfer.confirm else 20)
+                if save and transfer.confirm and ram_case == "confirm":
+                    # Stop on the first transition, including a premature RAM result.
+                    sim.run_until("sim_job", "!=", 7, width=1, max_ms=100)
+                else:
+                    pump(100 if transfer.confirm else 20)
             elapsed = sim.time()[1] - applied
         check(transfer.confirm, "no matching confirmation observed")
         success = ram_case == "confirm"
-        terminal = 9 if success else 10
-        check(job() == terminal, "wrong settlement")
+        terminal = (12 if save else 9) if success else 10
+        check(job() == terminal, f"expected job {terminal}, got {job()}")
         if success:
             merged = int.from_bytes(sim.peek("sim_result", 2), "little")
             check(merged == len(data) + 46, "missing local binding")
+            if save:
+                saved_once()
             for _ in range(610):
                 pump(100)
+                check(job() == terminal, "trial restarted after settlement")
             check(acknowledged == HEARTBEAT and last_ack > start and
                   int(field("state.controller.acks")) > before and
                   field("state.controller.status") == "online", "no post-start heartbeat")
@@ -383,8 +435,19 @@ def exercise(sim, tap, d, bins, machine, image, ram_case):
         expected = NAME.encode() if success else original
         check(field("sys.hostname").encode() == expected and live_name() == expected
               and job() == terminal, "settled hostname changed")
-        no_flash()
+        if not save or not success:
+            no_flash()
+            if save:
+                check(field("state.cfg.save") == "idle", "unexpected save attempt")
         print(ram_case, "job", terminal, "trial us", elapsed, flush=True)
+        return trial_settings
+
+    def health():
+        print("stack left B", field("state.health.stack_headroom"),
+              "pass max us", field("state.sched.pass_max_us"),
+              "ctrl max us", field("state.sched.task.ctrl.max_us"))
+        check(field("state.health.hw_timeouts") == "0" and
+              sim.peek("sched_overruns", 2) == bytes(2), "timeout or overrun")
 
     binary = "rtlpgd-ram" if ram_case else "rtlpgd"
     args = [bins / binary, "ctrl0", mac.hex(":"), d / "registry", d / "run", "--l2-config"]
@@ -419,7 +482,7 @@ def exercise(sim, tap, d, bins, machine, image, ram_case):
             if revision == 1:
                 check(job() == 0, "automatic receipt")
             if ram_case:
-                trial(data)
+                expected_settings = trial(data)
                 break
             transfer = Transfer(device, mac, machine, build, revision, data, case)
             start = sim.time()[1]
@@ -456,12 +519,11 @@ def exercise(sim, tap, d, bins, machine, image, ram_case):
         if not ram_case:
             heartbeat()
             unchanged()
-        print("stack left B", field("state.health.stack_headroom"),
-              "pass max us", field("state.sched.pass_max_us"),
-              "ctrl max us", field("state.sched.task.ctrl.max_us"))
-        check(field("state.health.hw_timeouts") == "0" and
-              sim.peek("sched_overruns", 2) == bytes(2), "timeout or overrun")
+        health()
         check(daemon.poll() is None, "daemon exited")
+    if save and ram_case == "confirm":
+        saved_once()
+        reboot_offline(expected_settings)
 
 
 def main():
@@ -470,8 +532,11 @@ def main():
     parser.add_argument("--bin-dir", type=Path, default=HERE / "build")
     parser.add_argument("--ovs", type=Path, default=Path("/home/mick/src/ovs-rtlpg"))
     parser.add_argument("--ram-case", choices=("confirm", "lost", "wrong-seq", "reconnect"))
+    parser.add_argument("--save", action="store_true", help="verify SAVE=sim with --ram-case")
     args = parser.parse_args()
-    profile = "l2ram" if args.ram_case else "l2"
+    if args.save and not args.ram_case:
+        parser.error("--save requires --ram-case")
+    profile = "l2ram-save" if args.save else "l2ram" if args.ram_case else "l2"
     image = args.image
     machine = next((m for m in BOARDS if image.name.endswith(
         f"-{m}-compact-digest-1-strict-rx-{profile}.bin")), None)
@@ -487,7 +552,7 @@ def main():
         bridge(tap)
         with Sim(str(image), board=str(board), map=str(image.parent / "rtlplayground.map"),
                  args=("--quiet",), stderr=subprocess.DEVNULL) as sim:
-            exercise(sim, tap.fileno(), Path(tmp), args.bin_dir, machine, image, args.ram_case)
+            exercise(sim, tap.fileno(), Path(tmp), args.bin_dir, machine, image, args.ram_case, args.save)
         isolated()
     print("PASS", machine)
 

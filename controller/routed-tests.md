@@ -321,3 +321,65 @@ checks the ready transfer socket before deciding APPLIED. All ten
 cases passed with that native build. Queued confirmation reached job 9
 at 100 ms on KeepLink and 120 ms on SWGT024, measured from job 7.
 The four original cases per board retained the timings above.
+
+## M3EU routed save and offline reboot
+
+Simulation only. Use the M3EY prerequisites and the same daemon. The
+`--save` flag requires the `-rx-routedram-save.bin` application and
+`-rtsave` firmware version. Omit it for the volatile profile above.
+
+```bash
+set -e
+make -j4 -C controller all build/rtlpgd-routed-ram
+for m in KEEPLINK_KP_9000_9XHPML_V1_2 SWGT024_V2_0_UNMANAGED; do
+    flags=(MACHINE="$m" LAYOUT=compact OM_DBG=0 OM_HELP=0 DIGEST=1 OM_STRICT=1 RX=routedram SAVE=sim)
+    make -j4 "${flags[@]}"
+    image=$(make -j4 -s "${flags[@]}" --eval='print-app: ; @echo $(BUILDDIR)/rtlplayground-$(FILENAME_EXTENSION).bin' print-app)
+    for scenario in confirm queued-ack lost wrong-seq reconnect; do
+        sudo -n unshare --net python3 -B controller/routed_ram_test.py "$image" \
+            --save --ram-case "$scenario"
+    done
+done
+```
+
+The harness enrolls the static binding in RAM and requests one hostname
+change. It checks for zero flash steps before delivering CONFIRM. For
+**confirm** and **queued-ack**, it samples job 7 every simulated millisecond
+after delivery until job 12. At that point exactly one erase and one
+completion must have run, with programming and verification steps and no
+active flash job. After a fresh heartbeat beyond the rollback window,
+require exactly one erase and completion, a verified 96-byte save and clean OM state.
+Job 9 cannot satisfy this check. **Lost**, **wrong-seq** and **reconnect**
+must restore both enrolled OM copies with job 10 and zero flash steps.
+
+After successful verification the harness stops the daemon and calls
+`sim.reset()` on the same instance, retaining only the simulator's
+in-memory NOR for storage. Check the saved sector loaded without skips,
+the live and UART hostnames, and byte equality of running and candidate
+against their respective trial copies, including the private binding.
+Keep the router available for ARP. Over 61 simulated seconds require an
+unanswered REGISTER with the original static binding, no new trial or
+transfer, and no flash job. The switch reports connecting while the daemon
+is offline. No CLI apply or save is issued after reset.
+
+This exercises a completed ordinary single-sector save. Blank or corrupt
+startup can still fall back to factory defaults. The test provides no
+power-loss, hardware or authenticated delivery evidence.
+
+### Routed simulation results
+
+Harness 5360aee9 with native tools from 5762dbb3 passed all ten cases
+on save firmware 12540205 and all ten volatile cases on 5762dbb3.
+Times below are relative to observed job 7 in the save profile.
+
+| Board | Confirm / queued ACK to job 12 | Lost / wrong sequence to job 10 | Reconnect to job 10 | Peak pass during successful case |
+| --- | ---: | ---: | ---: | ---: |
+| KeepLink RTL8373 | 78 ms | 60.10 s | 48.80 s | 46,043 µs |
+| SWGT024 RTL8372 | 88 ms | 60.12 s | 48.82 s | 31,064 µs |
+
+All four successful cases preserved both OM copies and the static binding
+after offline reset. Each recorded one save before reset and no flash
+steps on reboot. All six rollback cases recorded zero flash steps. Both
+boards reported 79 bytes of stack headroom before reset. The KeepLink
+peak leaves under 4 ms to the 50 ms scheduler threshold in this fixture.
+No concurrent HTTP load or injected save error was tested here.

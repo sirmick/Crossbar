@@ -170,6 +170,20 @@ $(error RX requires DIGEST=1 OM_STRICT=1)
 endif
 RX_SUFFIX := -rx$(if $(filter sim routed l2 l2ram routedram,$(RX)),-$(RX))
 endif
+ifneq ($(SAVE),)
+ifneq ($(SAVE),sim)
+$(error SAVE must be sim or unset)
+endif
+ifeq ($(RX),l2ram)
+SAVE_VERSION := -l2save
+else ifeq ($(RX),routedram)
+SAVE_VERSION := -rtsave
+else
+$(error SAVE=sim requires RX=l2ram or RX=routedram)
+endif
+RX_SUFFIX := $(RX_SUFFIX)-save
+CC_FLAGS += -DCONFIG_RX_SAVE_SIM
+endif
 PROBE_SUFFIX = $(DIGEST_SUFFIX)$(if $(filter 1,$(OM_STRICT)),-strict)$(RX_SUFFIX)
 ifndef BUILDDIR
 	BUILDDIR = output/$(MACHINE)$(if $(filter compact,$(LAYOUT)),-compact)$(if $(SCHEDTEST),-schedtest$(if $(ST_NEG),-$(ST_NEG))$(if $(ST_CRASH),-crash$(ST_CRASH)),$(if $(filter 0,$(OM_HELP)),-nohelp)$(if $(filter 0,$(OM_DBG)),-nodbg))$(PROBE_SUFFIX)
@@ -184,7 +198,7 @@ else
 	GIT_VERSION := $(GIT_VERSION)-dirty
 endif
 
-VERSION_EXTENSION = v$(VERSION)-$(GIT_VERSION)$(if $(filter routed,$(RX)),-routed$(if $(filter 0,$(OM_HELP)),-nh))$(if $(filter l2 l2ram routedram,$(RX)),-$(RX))
+VERSION_EXTENSION = v$(VERSION)-$(GIT_VERSION)$(if $(filter routed,$(RX)),-routed$(if $(filter 0,$(OM_HELP)),-nh))$(or $(SAVE_VERSION),$(if $(filter l2 l2ram routedram,$(RX)),-$(RX)))
 FILENAME_EXTENSION = $(if $(SCHEDTEST),schedtest$(if $(ST_NEG),-$(ST_NEG))$(if $(ST_CRASH),-crash$(ST_CRASH))-)$(VERSION_EXTENSION)-$(MACHINE)$(if $(filter compact,$(LAYOUT)),-compact)$(PROBE_SUFFIX)
 
 # Path and file name of the final image. BUILDDIR still holds the intermediate

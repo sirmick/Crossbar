@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 167
+revision = 181
 legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automatic retries"
 
 [[node]]
@@ -480,29 +480,29 @@ legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automati
   title = "Verify interrupted startup writes boot to baseline or defaults"
   template = "step"
   parent = "M3EU"
-  state = "active"
-  revision = 165
+  state = "done"
+  revision = 181
 
 [[node]]
   id = "M3EUF"
   title = "Use ordinary verified FL_SAVE after matched confirmation"
   template = "step"
   parent = "M3EU"
-  state = "active"
-  revision = 166
+  state = "done"
+  revision = 178
 
 [[node]]
   id = "M3EUL"
   title = "Check native Ethernet save, reboot and rollback"
   template = "step"
   parent = "M3EU"
-  state = "active"
-  revision = 164
+  state = "done"
+  revision = 179
 
 [[node]]
   id = "M3EUR"
   title = "Check routed save, reboot and rollback"
   template = "step"
   parent = "M3EU"
-  state = "active"
-  revision = 167
+  state = "done"
+  revision = 180

@@ -493,15 +493,21 @@ void receipt_tick(void) __banked
 	 * use a mailbox value (including 8) to acknowledge this window. */
 	if (phase == APPLYING_HOST || phase == WAIT_CONFIRM) {
 		if (om_trial != TRIAL_ACTIVE) {
-			if (om_trial == TRIAL_SETTLED)
-				om_trial = TRIAL_IDLE;
-			phase = FINISHED;
-			if (om_apply_st == E_CFGAPPLY_DONE)
+			if (om_apply_st == E_CFGAPPLY_DONE) {
+#ifdef CONFIG_RX_SAVE_SIM
+				sim_job = outcome = om_trial_save();
+				if (outcome == 7)
+					return;
+#else
 				sim_job = outcome = 9;
-			else {
+#endif
+			} else {
 				sim_result = 0;
 				sim_job = outcome = om_trial == TRIAL_FAULT ? 11 : 10;
 			}
+			if (om_trial == TRIAL_SETTLED)
+				om_trial = TRIAL_IDLE;
+			phase = FINISHED;
 		} else if (om_apply_st == E_CFGAPPLY_CONFIRM) {
 			sim_job = 7;
 #ifdef CONFIG_RX_L2
