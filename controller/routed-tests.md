@@ -278,9 +278,18 @@ and reserved fields.
 - **reconnect** dispatches about 25 seconds after a heartbeat ACK.
   Hold CONFIRM and drop heartbeat ACKs until liveness expires. Pause
   rtlsim for 1.05 host seconds before forwarding REGISTER to clear the
-  daemon throttle. Deliver the held response 200 simulated milliseconds
-  after the REGISTER ACK, inside the original confirmation window.
+  daemon throttle. After at least 200 simulated milliseconds, require
+  rollback and check the switch is online with the REGISTER ACK consumed
+  before delivering the held response inside the original trial window.
+  This checks that stale delivery cannot reverse an already settled undo.
   Require rollback at expiry and reject any return to job 9.
+
+After settlement and the 61-second trial observation, each case allows
+45 simulated seconds for a new outbound heartbeat, its sequence-matched
+ACK and an advance in the firmware ACK counter. Reconnect resumes normal
+ACK forwarding after re-registration. Dropping subsequent heartbeats
+after the first mid-trial ACK on KeepLink reproduced a false pass in
+9dfd656d. The strengthened check rejected that run.
 
 All cases check online status, ACK progress, UART and live hostname,
 both OM copies, no further query or read, scheduler flash counters,

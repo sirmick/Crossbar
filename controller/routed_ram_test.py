@@ -46,6 +46,8 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case):
     held = None
     dispatched = False
     paused = False
+    rejoined = False
+    heartbeat_sent = None
 
     def job():
         return sim.peek("sim_job", 1)[0]
@@ -55,20 +57,25 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case):
 
     def control(frame, payload, outbound):
         nonlocal pending, acknowledged, last_ack, dropped, held
-        nonlocal requested, offered, applied, confirmed
+        nonlocal requested, offered, applied, confirmed, heartbeat_sent, rejoined
         check(len(payload) >= WIRE.size and payload[:11] == mac + b"RTLC\x01",
               "bad control packet")
         kind, seq = struct.unpack_from("!BH", payload, 11)
         if outbound and kind in (REGISTER, HEARTBEAT):
             if case == "reconnect" and dispatched and kind == REGISTER:
                 time.sleep(1.05)  # Clear the host ACK throttle with rtlsim stopped.
-            pending = kind, seq
+            pending = kind, seq, sim.time()[1]
         elif not outbound and kind == ACK:
             check(pending and pending[1] == seq, "unmatched ACK")
-            request, pending = pending[0], None
-            if case == "reconnect" and dispatched and request == HEARTBEAT:
+            request, _, sent = pending
+            pending = None
+            if case == "reconnect" and dispatched and not rejoined and request == HEARTBEAT:
                 dropped = True
                 return None
+            if request == REGISTER and dispatched:
+                rejoined = True
+            if request == HEARTBEAT:
+                heartbeat_sent = sent
             acknowledged = request
             last_ack = sim.time()[1]
         else:
@@ -276,7 +283,10 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case):
                     released is None and now - last_ack >= 200_000):
                 check(held and dropped and 74_000_000 <= last_ack - previous <= 82_000_000,
                       "missing expiry or re-registration")
-                released = now - trial
+                check(current == 10 and field("state.controller.status") == "online" and
+                      int(field("state.controller.acks")) == 3,
+                      "firmware did not consume REGISTER ACK before delayed confirmation")
+                released = sim.time()[1] - trial
                 check(released < 60_000_000, "missed original confirmation window")
                 inject(held)
         check(confirmed and settled is not None, "missing CONFIRM or settlement")
@@ -289,10 +299,25 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case):
                   int(field("state.controller.acks")) > 2, "no post-start heartbeat")
             if terminal == 10:
                 check(59_000_000 <= settled <= 61_000_000, "wrong rollback deadline")
+        # Start a new observation after settlement and the original trial window.
+        # A pending pre-window request or a still-live lease cannot qualify.
         expected = name if terminal == 9 else original
+        final_settings = changed if terminal == 9 else baseline
+        count = int(field("state.controller.acks"))
+        after = sim.time()[1]
+        while sim.time()[1] - after < 45_000_000:
+            pump(100)
+            check(job() == terminal and live_name() == expected, "unstable terminal state")
+            if heartbeat_sent is not None and heartbeat_sent > after:
+                pump(150)
+                check(int(field("state.controller.acks")) > count,
+                      "post-settlement heartbeat ACK not consumed")
+                break
+        else:
+            raise AssertionError("missing fresh post-settlement heartbeat and ACK")
         check(field("state.controller.status") == "online" and
               field("sys.hostname").encode() == expected and live_name() == expected and
-              settings() == (changed if terminal == 9 else baseline) and job() == terminal,
+              settings() == final_settings and job() == terminal,
               "wrong final state")
         print(machine, build, case, "job", terminal, "dispatch to trial us", trial - start,
               "trial us", settled)
