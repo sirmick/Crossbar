@@ -41,3 +41,15 @@ Test idle publication, duplicate Apply, conflicting snapshots, exact block
 multiples, local edits, controller restart, lost confirmation, late or lost
 result, failed undo, switch reboot and reconnect. Verify none starts an
 unrequested deployment. Run network cases only in fresh test namespaces.
+
+## M3EL native Ethernet receipt experiment
+
+Use [l2_config.h](../shared/l2_config.h) on the existing management VLAN
+with explicit opt-in at both ends. Send one query after a recent enrolled
+M1 check-in. Pin one publication, interface, peer, target and sequence for
+at most 15 seconds. Serve blocks only while binding, publication and
+liveness remain current. Allow the next block or a bounded repeat of
+the last. Start at zero and finish by offered length. Check the same
+SHA-256 and strict RC1 in RAM. No activation, boot writes or deployment.
+No IP addresses required for transport. This is an isolated lab experiment
+with plaintext enrollment and no protection against impersonation.
