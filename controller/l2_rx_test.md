@@ -47,3 +47,21 @@ The 15-second attempt bound is observed in simulator time with 20 ms
 polling and 100 ms scheduling tolerance. The native daemon uses host
 time. This test provides no hardware timing, persistence or authentication
 evidence.
+
+## Split-build results
+
+Both compact applications reporting v0.1.0-c321c92e-l2 passed against
+the native l2host build. Times below are simulated seconds from the
+request to the observed terminal job, rounded to 10 ms.
+
+| Board | Single | Wrong build | Wrong peer | Multi | Exact with loss | Peak pass / ctrl (µs) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| KeepLink RTL8373 | 0.56 | 15.02 | 3.06 | 2.62 | 3.58 | 3944 / 221 |
+| SWGT024 RTL8372 | 0.50 | 15.02 | 3.06 | 2.58 | 3.54 | 3987 / 221 |
+
+Each success included 46 extra bytes for the local M1 binding, giving
+98, 1084 and 1070 merged bytes respectively. Both failures returned zero.
+The wrong-peer case saw three GETs for block zero including two retries.
+Both boards reported 79 bytes of remaining stack, zero scheduler overruns
+and zero hardware timeouts. No unsolicited transfer, changed settings
+after enrollment or flash job was observed.

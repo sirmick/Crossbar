@@ -266,7 +266,7 @@ def exercise(sim, tap, d, bins, machine, image):
             if case.startswith("wrong"):
                 check(current == 5 and merged == 0, "expected failure")
                 if case == "wrong-peer":
-                    check(1 < len(transfer.gets) <= 4 and not transfer.pending,
+                    check(transfer.gets == [0, 0, 0] and not transfer.pending,
                           "unexpected repeat count")
             else:
                 blocks = (length + 511) // 512
