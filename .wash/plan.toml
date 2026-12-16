@@ -1,7 +1,7 @@
 # wash-plan: written by Wash as the plan changes.
 # Edit it only between workspaces; plan_set {"from": "<this file>"} loads it.
 
-revision = 138
+revision = 150
 legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automatic retries"
 
 [[node]]
@@ -304,13 +304,13 @@ legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automati
 
 [[node]]
   id = "M3ED"
-  title = "Shared safe-save follow-up"
+  title = "Simulate one shared safe save on both flash sizes"
   template = "step"
   parent = "M3E"
   needs = ["M3ES"]
-  body = "Separate local and managed save reliability study. Before enabling persistent deployment, qualify interrupted saves and preserve compatible rescue. No layout selected. Independent of RAM trials."
+  body = "Owner decision bab1788389d09fdb0c6be8a23807e7d3. One temporary copy, compatible rescue, fail closed on unproven ownership or ambiguous evidence. No production writes, boot counters or persistent transaction ledger. No allocation selected."
   state = "todo"
-  revision = 66
+  revision = 139
 
 [[node]]
   id = "M3EJ"
@@ -427,3 +427,40 @@ legend = "RTLPG M3E • Explicit operator Apply, autonomous startup, no automati
   body = "Prototype reducing duplication in cooperative receipt and trial paths without changing protocol."
   state = "done"
   revision = 136
+
+[[node]]
+  id = "M3EDI"
+  title = "Review both profiles and remaining blockers"
+  template = "step"
+  parent = "M3ED"
+  needs = ["M3EDQ", "M3EDW", "M3EDS"]
+  body = "Compare proofs, size, compatibility and qualification requirements with Mick before any layout or firmware integration."
+  state = "todo"
+  revision = 139
+
+[[node]]
+  id = "M3EDQ"
+  title = "Qualify scratch and test fail-closed recovery"
+  template = "step"
+  parent = "M3ED"
+  body = "Simulate legacy progress exclusion on 512 KiB and reserved upper scratch on 2 MiB. Check old or new through every cut and zero writes on unknown ownership."
+  state = "active"
+  revision = 148
+
+[[node]]
+  id = "M3EDS"
+  title = "Measure bounded one-copy save code"
+  template = "step"
+  parent = "M3ED"
+  body = "Host-only fake NOR plus compile-only SDCC size floor. No firmware wiring or real flash access."
+  state = "done"
+  revision = 150
+
+[[node]]
+  id = "M3EDW"
+  title = "Verify writer boundaries and recovery order"
+  template = "step"
+  parent = "M3ED"
+  body = "Exercise synthetic update, conversion, reset and installer conflicts, including HTTP final page. Record where existing paths cannot establish ownership."
+  state = "active"
+  revision = 149
