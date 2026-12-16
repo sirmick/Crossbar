@@ -137,3 +137,97 @@ replaces a publication mid-transfer, queues another read at completion and
 revokes the registry entry. No physical switch or flash image is involved.
 The separate `test-delivery` target uses a stub reader and checks expiry
 against real timers.
+
+## M3EN routed RAM receipt
+
+Use the native M3D tools and a trusted local rtlsim checkout with control
+socket support. Run in Bash from the repository root after integrating
+the routed firmware. Each invocation requires a fresh network namespace.
+
+```bash
+set -e
+OVS=/home/mick/src/ovs-rtlpg
+make -j4 -C controller all
+for m in KEEPLINK_KP_9000_9XHPML_V1_2 SWGT024_V2_0_UNMANAGED; do
+    flags=(MACHINE="$m" LAYOUT=compact OM_DBG=0 OM_HELP=1 DIGEST=1 OM_STRICT=1 RX=routed)
+    make -j4 "${flags[@]}"
+    image=$(make -s "${flags[@]}" --eval='print-app: ; @echo $(BUILDDIR)/rtlplayground-$(FILENAME_EXTENSION).bin' print-app)
+    sudo -n unshare --net python3 -B controller/routed_rx_test.py "$image" --ovs "$OVS"
+done
+```
+
+Keep the application, rtlplayground.map and sched/sched_gen.h together.
+The harness checks for loopback alone and a different namespace from PID 1
+before setting up the router. Control mode excludes `--nic`, so Python
+relays physical port 4 on either simulated board to tap0. The real daemon runs beyond the veth
+in the second namespace. The simulator has no flash backing file.
+
+The private static registry uses the simulated board MAC and a disposable
+key. The only local CLI apply establishes the M2 endpoint in RAM. No save.
+The fixture checks the three config.txt management settings against the
+application's compact factory RC1 and publishes them plus a hostname.
+Boot, registration and an idle heartbeat must leave receipt idle. Only
+a local write of 1 to sim_job requests the revision. Expect busy (2),
+then validated (4), a TFTP ACK and public om_input bytes identical to
+rtlpg-compile output. The merged size must include local state and fit
+4096 bytes. A second explicit request against a mismatched build must
+fail (5) without a TFTP read. Republish a matching target and withhold
+control traffic for 80 simulated seconds. Require offline status followed
+by reconnection without another query. Check subsequent heartbeats, sampled live
+and CLI hostnames, flash task counters, hardware timeouts and overruns.
+
+Elapsed times use the simulator clock and include polling granularity.
+The daemon uses host monotonic time. These static tests do not qualify
+real-time deadlines, general packet loss, activation, persistence or hardware.
+
+### First routed run
+
+Harness 279b33da with application build `v0.1.0-d2ba5a9b-routed` passed
+on both boards. Each observed one query, one RRQ and one block ACK for
+the 52-byte public RC1, then job 4 with a 96-byte merged size. The
+wrong-build request sent one more query and reached job 5 with zero
+result after 15.02 simulated seconds. Neither reconnect nor intervening
+heartbeats triggered a query. No hostname change, flash job, scheduler
+overrun or hardware timeout was observed.
+
+| Compact board | Request to job 4 | Stack left | Peak pass | Peak ctrl |
+| --- | ---: | ---: | ---: | ---: |
+| KeepLink RTL8373 | 1.30 s | 79 B | 3760 µs | 104 µs |
+| SWGT024 RTL8372 | 1.28 s | 79 B | 3760 µs | 110 µs |
+
+Polling was every 20 simulated ms during receipt. Stack and peaks cover
+the whole boot through reconnect, including UART inspection.
+
+### Multi-block receipt and lost final ACK
+
+The same command now publishes two more revisions after reconnect.
+Synthetic VLANs 2 through 35 bring the public RC1 to 1038 bytes. Shortening
+the last VLAN name by 14 bytes produces exactly 1024 bytes without padding.
+For each revision the relay requires one query and one RRQ, then alternating
+DATA and ACK on the same pair of UDP ports. It compares every DATA block
+with the compiler output and checks the complete public buffer at job 4.
+
+The 1038-byte case ends with 14 bytes in DATA 3. The 1024-byte case
+requires an empty DATA 3. The relay discards its first ACK 3 and pauses
+rtlsim while waiting up to three host seconds for the daemon's one-second
+retry. It requires the same empty DATA 3 and another ACK 3. This exercises
+duplicate handling during validation without measuring firmware timeout
+or real-time final ACK retention. Each transfer must leave the running
+hostname unchanged, with no flash jobs and another successful heartbeat.
+
+Both boards passed with the first routed build above. Merged lengths were
+1082 and 1068 bytes respectively. ACK sequences were 1/2/3 and 1/2/3/3.
+Simulated times exclude the pause for retransmission.
+
+| Compact board | 1038 B | 1024 B with loss | Stack left | Peak pass | Peak ctrl |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| KeepLink RTL8373 | 2.64 s | 2.62 s | 79 B | 3938 µs | 104 µs |
+| SWGT024 RTL8372 | 2.58 s | 2.58 s | 79 B | 3962 µs | 110 µs |
+
+Rechecked both boards at firmware 43aaa775. The harness also verifies
+the IPv4 endpoints, the RRQ source port through DATA and ACK, and the
+exact merged length for this static fixture (public length plus 44 bytes).
+An observed ACK
+establishes what the switch sent. The harness does not inspect the
+daemon's internal completion state. The length check does not read
+or emit private binding bytes.

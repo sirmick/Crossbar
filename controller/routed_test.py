@@ -75,11 +75,13 @@ def network():
 
 
 @contextmanager
-def daemon(d, enter, ethernet=False):
+def daemon(d, enter, ethernet=False, *, mac=MAC, tftp=None):
     args = [HERE / "build/rtlpgd", "tap0" if ethernet else "ctrl0",
-            MAC.hex(":"), d / "registry", d / "run"]
+            mac.hex(":"), d / "registry", d / "run"]
     if not ethernet:
         args.append(SERVER)
+        if tftp is not None:
+            args.append(str(tftp))
     with process([*enter, *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as p:
         check(select.select([p.stdout], [], [], 5)[0] and
               p.stdout.readline().startswith(b"listening"), "daemon startup")
@@ -93,8 +95,8 @@ def udp(address, port):
     return s
 
 
-def provision(d, key):
-    path = d / "registry" / MAC.hex() / "passkey"
+def provision(d, key, mac=MAC):
+    path = d / "registry" / mac.hex() / "passkey"
     path.parent.mkdir(parents=True)
     path.write_bytes(key)
     path.with_name("mode").write_bytes(b"static")
