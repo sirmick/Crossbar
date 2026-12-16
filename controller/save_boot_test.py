@@ -23,7 +23,7 @@ def check(condition, message):
         raise RuntimeError(message)
 
 
-def exercise(image, ovs, directory):
+def exercise(image, ovs, directory, fixtures=None):
     sys.path.insert(0, str(ovs / "tests"))
     from rtlsim_ctl import Sim
 
@@ -45,7 +45,12 @@ def exercise(image, ovs, directory):
     check(len(flash) == 4, "missing flash counters")
     path = directory / "flash"
     blank = app.ljust(2**21 if machine == KEEP else 2**19, b"\xff")
-    key = secrets.token_hex(16)
+    if fixtures is None:
+        check(not suffix, "first image must be the ordinary compact writer")
+        key = secrets.token_hex(16)
+    else:
+        writer, key, old, new, torn = fixtures
+        check(suffix and writer == machine, "expected same-board SAVE=sim application")
 
     def start(sector):
         path.write_bytes(blank[:START] + sector + blank[END:])
@@ -123,6 +128,35 @@ def exercise(image, ovs, directory):
               sector[end:] == ERASED[end:], "invalid ordinary save")
         return sector
 
+    def damaged_cases(saved):
+        yield "erased", ERASED, "blank"
+        yield "torn header", saved[:4] + ERASED[4:8] + saved[8:], "bad"
+        yield "bad CRC", saved[:6] + bytes([saved[6] ^ 1]) + saved[7:], "bad"
+
+    def hostname_only(previous, current):
+        check(previous.count(OLD.encode()) == 1 and
+              previous.replace(OLD.encode(), NEW.encode()) == current, "non-hostname change")
+
+    if fixtures is not None:
+        # Each start creates a fresh chip. Only the ordinary writer issues save.
+        with start(old) as sim:
+            previous = boot(old, "ok", OLD)
+        with start(new) as sim:
+            current = boot(new, "ok", NEW)
+            hostname_only(previous, current)
+            sim.reset()
+            check(boot(new, "ok", NEW) == current, "reset changed settings")
+        print(machine, version, "offline cold boots and new reset passed", flush=True)
+        defaults = None
+        for case, damaged, fmt in (*damaged_cases(new), ("power cut", torn, "blank")):
+            with start(damaged) as sim:
+                running = boot(damaged, fmt)
+                if defaults is None:  # erased startup
+                    defaults = running
+                check(running == defaults, "factory fallback")
+                print(machine, version, case, "cold fallback passed", flush=True)
+        return
+
     with start(ERASED) as sim:
         defaults = boot(ERASED, "blank")
         cli("set controller.address " + ADDRESS)
@@ -137,8 +171,7 @@ def exercise(image, ovs, directory):
         new = save()
         sim.reset()
         current = boot(new, "ok", NEW)
-        check(previous.count(OLD.encode()) == 1 and
-              previous.replace(OLD.encode(), NEW.encode()) == current, "non-hostname change")
+        hostname_only(previous, current)
         print(machine, version, "old and new offline resets passed", flush=True)
 
     with start(old) as sim:
@@ -157,10 +190,7 @@ def exercise(image, ovs, directory):
         check(boot(torn, "blank") == defaults, "power cut fallback")
         print(machine, "power cut during programming passed", flush=True)
 
-    for case, damaged, fmt in (
-            ("erased", ERASED, "blank"),
-            ("torn header", new[:4] + ERASED[4:8] + new[8:], "bad"),
-            ("bad CRC", new[:6] + bytes([new[6] ^ 1]) + new[7:], "bad")):
+    for case, damaged, fmt in damaged_cases(new):
         with start(damaged) as sim:
             check(boot(damaged, fmt) == defaults, "factory fallback")
             restored = save()
@@ -168,12 +198,17 @@ def exercise(image, ovs, directory):
             sim.reset()
             check(boot(restored, "ok") == defaults, "factory save reboot")
             print(machine, case, "fallback and explicit recovery passed", flush=True)
+    return machine, key, old, new, torn
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("image", type=Path)
+    parser.add_argument("writer", type=Path, help="ordinary compact application")
+    parser.add_argument("--reader", type=Path, action="append", default=[],
+                        help="same-board SAVE=sim application (repeatable)")
     parser.add_argument("--ovs", type=Path, default=Path("/home/mick/src/ovs-rtlpg"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        exercise(args.image, args.ovs, Path(tmp))
+        fixtures = exercise(args.writer, args.ovs, Path(tmp))
+        for reader in args.reader:
+            exercise(reader, args.ovs, Path(tmp), fixtures)
