@@ -39,6 +39,8 @@ union l2_reply {
 };
 #ifdef SIM_L2_RAM
 bool delivery_arm(struct delivery *d);
+bool delivery_m1_reply(struct delivery *d, const struct rc_packet *p, bool throttled);
+void delivery_send_failed(struct delivery *d);
 #endif
 size_t delivery_l2(struct delivery *d, const void *payload, size_t length,
                    union l2_reply *reply);

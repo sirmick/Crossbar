@@ -153,6 +153,28 @@ int delivery_prepare(struct delivery *d, struct pollfd slots[2])
 }
 
 #ifdef SIM_L2_RAM
+/* The caller already checked the Ethernet endpoints. An eligible peer
+ * re-registering invalidates the trial even when its ACK is throttled. */
+bool delivery_m1_reply(struct delivery *d, const struct rc_packet *p, bool throttled)
+{
+	if (!RC_VALID(p)) return false;
+	if (d->l2 && d->expires && p->kind==RC_REGISTER &&
+	    !memcmp(p->key,d->key,RC_KEY) && !memcmp(p->reserved,(uint8_t[6]){0},6)) {
+		d->expires=0;
+		stop(d);
+		apply_interrupt(&d->trial);
+	}
+	return !throttled;
+}
+
+/* A constructed DATA reply counts only if sendto succeeds. The event
+ * loop reports failure before processing any subsequent frame. */
+void delivery_send_failed(struct delivery *d)
+{
+	stop(d);
+	apply_interrupt(&d->trial);
+}
+
 /* One fresh fixture per operator action. Never reload the target on QUERY. */
 bool delivery_arm(struct delivery *d)
 {
@@ -269,13 +291,20 @@ size_t delivery_l2(struct delivery *d, const void *payload, size_t length,
 	if (memcmp(&get,expected,offsetof(struct rc_l2_get,block))) return 0;
 	size_t offset=get.block*RC_L2_BLOCK;
 	if (offset>=pub->length) return 0;
+#ifdef SIM_L2_RAM
+	/* Confirmation can outlive the GET window. Never count a rejected
+	 * final GET as progress, even after stop() closes the transfer. */
+	if (!current(d,milliseconds())) return 0;
+#endif
 	if (get.block==expected->block) {
 		expected->block++;
 		d->repeats=2;
 	} else if (get.block+1==expected->block && d->repeats) {
 		d->repeats--;
 	} else return 0;
+#ifndef SIM_L2_RAM
 	if (!current(d,milliseconds())) return 0;
+#endif
 	size_t n=pub->length-offset;
 	if (n>RC_L2_BLOCK) n=RC_L2_BLOCK;
 	struct l2_block *data=&reply->data;

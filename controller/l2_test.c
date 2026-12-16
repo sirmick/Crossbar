@@ -62,6 +62,11 @@ int main(void)
 	assert(REQUEST(get)==sizeof(struct rc_l2_data)+512);
 	assert(!REQUEST(applied));
 	get.block++;
+	struct delivery partial=d;
+	d.deadline=1;
+	assert(!REQUEST(get));
+	assert(!REQUEST(applied) && d.expected.block==get.block);
+	d=partial;
 	assert(REQUEST(get)==sizeof(struct rc_l2_data)+1);
 	for (size_t i=0;i<sizeof applied;i++) {
 		struct rc_l2_get bad=applied;
@@ -71,6 +76,32 @@ int main(void)
 	assert(!delivery_l2(&d,&applied,sizeof applied-1,&out));
 	/* Fork independent outcomes from the same completed transfer. */
 	struct delivery ready=d;
+	delivery_send_failed(&d);
+	assert(!REQUEST(applied) && d.trial.status==APPLY_UNCERTAIN);
+	d=ready;
+	/* Same-second M1 traffic cannot earn an ACK. Only a valid REGISTER
+	 * retires the previous heartbeat and trial. */
+	struct rc_packet m1=q.control.p;
+	m1.kind=RC_HEARTBEAT;
+	assert(!delivery_m1_reply(&d,&m1,true));
+	m1.kind=RC_REGISTER;
+	m1.key[0]^=1;
+	assert(!delivery_m1_reply(&d,&m1,true));
+	m1.key[0]^=1;
+	m1.reserved[0]=1;
+	assert(!delivery_m1_reply(&d,&m1,true));
+	m1.reserved[0]=0;
+	m1.version++;
+	assert(!delivery_m1_reply(&d,&m1,true));
+	assert(d.expires && d.trial.status==APPLY_PENDING);
+	m1.version=RC_VERSION;
+	assert(!delivery_m1_reply(&d,&m1,true));
+	assert(!d.expires && !d.deadline && d.trial.status==APPLY_UNCERTAIN);
+	delivery_checkin(&d,(struct in_addr){0},NULL,0,UINT64_MAX);
+	assert(!REQUEST(applied) && !delivery_arm(&d));
+	d=ready;
+	assert(delivery_m1_reply(&d,&m1,false) && !d.expires && !REQUEST(applied));
+	d=ready;
 	d.trial.path=APPLY_IP;
 	assert(!REQUEST(applied));
 	d=ready;

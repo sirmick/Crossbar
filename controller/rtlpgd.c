@@ -353,9 +353,10 @@ int main(int argc,char **argv)
 				memcpy(out.dst,peer,6);
 				if (sendto(s,&out,ETH_HLEN+size,MSG_DONTWAIT,(void*)&addr,sizeof addr)
 				    !=(ssize_t)(ETH_HLEN+size)) {
-					delivery.deadline=0;
 #ifdef SIM_L2_RAM
-					apply_interrupt(&delivery.trial);
+					delivery_send_failed(&delivery);
+#else
+					delivery.deadline=0;
 #endif
 				}
 				continue;
@@ -363,7 +364,11 @@ int main(int argc,char **argv)
 			if (memcmp(f.dst,f.p.kind==RC_DISCOVER?broadcast:self,6)) continue;
 			p=&f.p;
 		}
+#ifdef SIM_L2_RAM
+		if (!delivery_m1_reply(&delivery,p,now()==last_send[routed])) continue;
+#else
 		if (!RC_VALID(p) || now()==last_send[routed]) continue;
+#endif
 		struct rc_packet response={.magic={'R','T','L','C'},.version=RC_VERSION};
 		memcpy(response.seq,p->seq,2);
 		if (p->kind==RC_DISCOVER && mode==UNBOUND && !memcmp(p->key,zero,RC_KEY) &&
