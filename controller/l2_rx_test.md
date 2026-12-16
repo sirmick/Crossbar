@@ -81,3 +81,42 @@ Both opt-in KeepLink transport profiles passed absolute resource checks
 but exceeded the internal RAM baseline (107 vs 90 data bytes, 4 vs 3 bit
 storage bytes). M3EM tracks that issue separately. Neither profile is
 qualified for deployment.
+
+## M3EX hostname trial
+
+Use the same simulator and bridge with the test-only native daemon.
+For split builds set BIN to the directory containing rtlpgd-ram,
+rtlpg-compile and rtlpg-publish and use the firmware builder's application
+and adjacent map and scheduler header. For an integrated build run
+
+```bash
+set -e
+make -j4 -C controller all build/rtlpgd-ram
+BIN=$PWD/controller/build
+for m in KEEPLINK_KP_9000_9XHPML_V1_2 SWGT024_V2_0_UNMANAGED; do
+    flags=(MACHINE="$m" LAYOUT=compact OM_DBG=0 OM_HELP=0 DIGEST=1 OM_STRICT=1 RX=l2ram)
+    make -j4 "${flags[@]}"
+    image=$(make -s "${flags[@]}" --eval='print-app: ; @echo $(BUILDDIR)/rtlplayground-$(FILENAME_EXTENSION).bin' print-app)
+    for scenario in confirm lost wrong-seq; do
+        sudo -n unshare --net python3 -B controller/l2_rx_test.py "$image" \
+            --bin-dir "$BIN" --ram-case "$scenario"
+    done
+done
+```
+
+Each invocation enrolls a fresh switch in RAM, publishes the 52-byte
+hostname fixture and checks for idle through an acknowledged heartbeat.
+The harness sends `apply 1` on stdin, waits for `armed 1`, checks idle
+again and writes job 6 once. At job 7 it checks the live hostname and
+compares both OM copies with the enrolled baseline except for the name.
+The relay checks APPLIED and CONFIRM against sequence 1 and revision 1.
+
+- **confirm** forwards CONFIRM and requires job 9 with the new name
+  still present after the original rollback deadline.
+- **lost** discards CONFIRM. **wrong-seq** delivers it with sequence 2.
+  Both must reach job 10 after about 60 simulated seconds and restore
+  the original running and candidate bytes.
+
+Check UART readback and scheduler flash counters independently of the
+daemon. Sending CONFIRM gives the daemon no proof of settlement. No
+persistence, physical switch or production activation is exercised.

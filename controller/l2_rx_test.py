@@ -1,4 +1,4 @@
-"""M3EL. Run one compact RX=l2 application under sudo -n unshare --net."""
+"""M3EL/M3EX. Run one compact Ethernet simulation under sudo -n unshare --net."""
 import argparse
 import fcntl
 import hashlib
@@ -130,7 +130,50 @@ class Transfer:
         return frame
 
 
-def exercise(sim, tap, d, bins, machine, image):
+class Trial(Transfer):
+    """One M3EX attempt. Only the return CONFIRM may be lost or altered."""
+
+    def __init__(self, device, mac, machine, build, data, case):
+        super().__init__(device, mac, machine, build, 1, data, case)
+        self.applied = False
+        self.confirm = False
+
+    def response(self, frame, outbound):
+        check(self.seq == 1 and self.gets == [0] and self.block == 1,
+              "missing revision 1 transfer")
+        check(outbound != self.applied and not self.confirm, "unexpected trial response")
+        endpoints = CTRL_MAC + self.mac if outbound else self.mac + CTRL_MAC
+
+        def message(seq):
+            kind = 10 if outbound else 11
+            header = WIRE.pack(self.mac, b"RTLC", 1, kind, seq, bytes(32), bytes(6))
+            return endpoints + TYPE + header + struct.pack("!QB", 1, 0)
+
+        check(frame == message(1), "bad APPLIED or CONFIRM")
+        if outbound:
+            self.applied = True
+        else:
+            self.confirm = True
+            if self.case == "lost":
+                return None
+            if self.case == "wrong-seq":
+                return message(2)
+        return frame
+
+
+def arm(daemon):
+    daemon.stdin.write(b"apply 1\n")
+    end = time.monotonic() + 5
+    while select.select([daemon.stdout], [], [], max(0, end - time.monotonic()))[0]:
+        line = daemon.stdout.readline()
+        if line == b"armed 1\n":
+            return
+        if not line or time.monotonic() >= end:
+            break
+    raise RuntimeError("daemon did not arm revision 1")
+
+
+def exercise(sim, tap, d, bins, machine, image, ram_case):
     sim.link(PHY, True)
     sim.nic_capture()
     transfer = None
@@ -141,6 +184,9 @@ def exercise(sim, tap, d, bins, machine, image):
     def job():
         return sim.peek("sim_job", 1)[0]
 
+    def live_name():
+        return sim.peek("hostname", 24).split(b"\0", 1)[0]
+
     def relay(frame, outbound):
         nonlocal checkin, acknowledged
         if frame[12:14] != TYPE:
@@ -148,6 +194,9 @@ def exercise(sim, tap, d, bins, machine, image):
             check(not outbound or frame[12:14] != b"\x08\x00", "unexpected switch IPv4")
             return None
         if len(frame) != 60:
+            if ram_case and transfer and job() == 7:
+                check(live_name() == NAME.encode(), "response before hostname apply")
+                return transfer.response(frame, outbound)
             check(transfer and job() == 2, "configuration outside requested job")
             return transfer.relay(frame, outbound)
         # Keep only the M1 kind and sequence. Never retain the credential.
@@ -163,9 +212,8 @@ def exercise(sim, tap, d, bins, machine, image):
 
     def pump(ms):
         sim.run(ms)
-        if original is not None:
-            check(sim.peek("hostname", 24).split(b"\0", 1)[0] == original,
-                  "live hostname changed")
+        if original is not None and not (ram_case and transfer):
+            check(live_name() == original, "live hostname changed")
         for _, port, frame in sim.nic_read():
             if port == PHY:
                 packet = relay(frame, True)
@@ -198,7 +246,7 @@ def exercise(sim, tap, d, bins, machine, image):
     mac = sim.peek("board_mac", 6)
     original = field("sys.hostname").encode()
     build = field("state.sys.version")
-    check(build.endswith("-l2") and original != NAME.encode() and job() == 0,
+    check(build.endswith("-l2ram" if ram_case else "-l2") and original != NAME.encode() and job() == 0,
           "unexpected boot state")
     device = d / "registry" / mac.hex()
     status = d / "run" / mac.hex()
@@ -213,10 +261,13 @@ def exercise(sim, tap, d, bins, machine, image):
     def settings():
         return sim.peek("cfg_run", size), sim.peek("cfg_cand", size)
 
-    def unchanged():
-        check(settings() == baseline, "running or candidate changed")
+    def no_flash():
         check(all(sim.peek(f"x:{base + 2*i}", 2) == bytes(2) for i in flash),
               "unexpected flash job")
+
+    def unchanged():
+        check(settings() == baseline, "running or candidate changed")
+        no_flash()
 
     def heartbeat(expected=HEARTBEAT):
         nonlocal acknowledged
@@ -232,8 +283,54 @@ def exercise(sim, tap, d, bins, machine, image):
                 return
         raise AssertionError("missing daemon check-in")
 
-    args = [bins / "rtlpgd", "ctrl0", mac.hex(":"), d / "registry", d / "run", "--l2-config"]
-    with process(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as daemon:
+    def trial(data):
+        nonlocal transfer
+        arm(daemon)
+        pump(100)
+        unchanged()
+        check(job() == 0, "dispatch before simulator opt-in")
+        transfer = Trial(device, mac, machine, build, data, ram_case)
+        start = sim.time()[1]
+        sim.poke("sim_job", b"\x06")
+        while sim.time()[1] - start < 15_100_000:
+            pump(20)
+            if job() == 7:
+                break
+            check(job() in (6, 2), "trial rejected")
+        check(job() == 7 and live_name() == NAME.encode(), "missing hostname trial")
+        applied = sim.time()[1]
+        trial_settings = settings()
+        # The factory hostname is derived from the MAC and stored as empty.
+        name = NAME.encode()
+        check(all(cfg.count(name) == 1 and cfg.replace(name, bytes(len(name))) == old
+                  for cfg, old in zip(trial_settings, baseline)), "unexpected OM changes")
+        no_flash()
+        while job() == 7 and sim.time()[1] - applied < 62_000_000:
+            pump(100 if transfer.confirm else 20)
+        elapsed = sim.time()[1] - applied
+        check(transfer.confirm, "no matching confirmation observed")
+        success = ram_case == "confirm"
+        terminal = 9 if success else 10
+        check(job() == terminal, "wrong settlement")
+        if success:
+            merged = int.from_bytes(sim.peek("sim_result", 2), "little")
+            check(merged == len(data) + 46, "missing local binding")
+            for _ in range(610):
+                pump(100)
+            check(settings() == trial_settings, "confirmed settings changed")
+        else:
+            check(59_000_000 <= elapsed <= 62_000_000, "wrong rollback deadline")
+            unchanged()
+        expected = NAME.encode() if success else original
+        check(field("sys.hostname").encode() == expected and live_name() == expected
+              and job() == terminal, "settled hostname changed")
+        no_flash()
+        print(ram_case, "job", terminal, "trial us", elapsed, flush=True)
+
+    binary = "rtlpgd-ram" if ram_case else "rtlpgd"
+    args = [bins / binary, "ctrl0", mac.hex(":"), d / "registry", d / "run", "--l2-config"]
+    with process(args, stdin=subprocess.PIPE if ram_case else None, bufsize=0,
+                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as daemon:
         check(select.select([daemon.stdout], [], [], 5)[0] and
               daemon.stdout.readline().startswith(b"listening"), "daemon startup")
         for _ in range(400):
@@ -262,6 +359,9 @@ def exercise(sim, tap, d, bins, machine, image):
             unchanged()
             if revision == 1:
                 check(job() == 0, "automatic receipt")
+            if ram_case:
+                trial(data)
+                break
             transfer = Transfer(device, mac, machine, build, revision, data, case)
             start = sim.time()[1]
             sim.poke("sim_job", b"\x01")
@@ -294,8 +394,9 @@ def exercise(sim, tap, d, bins, machine, image):
                       "wrong merged length or public bytes")
             transfer = None
             unchanged()
-        heartbeat()
-        unchanged()
+        if not ram_case:
+            heartbeat()
+            unchanged()
         print("stack left B", field("state.health.stack_headroom"),
               "pass max us", field("state.sched.pass_max_us"),
               "ctrl max us", field("state.sched.task.ctrl.max_us"))
@@ -309,11 +410,13 @@ def main():
     parser.add_argument("image", type=Path)
     parser.add_argument("--bin-dir", type=Path, default=HERE / "build")
     parser.add_argument("--ovs", type=Path, default=Path("/home/mick/src/ovs-rtlpg"))
+    parser.add_argument("--ram-case", choices=("confirm", "lost", "wrong-seq"))
     args = parser.parse_args()
+    profile = "l2ram" if args.ram_case else "l2"
     image = args.image
     machine = next((m for m in BOARDS if image.name.endswith(
-        f"-{m}-compact-digest-1-strict-rx-l2.bin")), None)
-    check(machine and image.name.startswith("rtlplayground-v"), "expected RX=l2 application")
+        f"-{m}-compact-digest-1-strict-rx-{profile}.bin")), None)
+    check(machine and image.name.startswith("rtlplayground-v"), f"expected RX={profile} application")
     check(socket.if_nameindex() == [(1, "lo")] and
           not os.path.samefile("/proc/self/ns/net", "/proc/1/ns/net"),
           "run inside a fresh unshare --net namespace")
@@ -325,7 +428,7 @@ def main():
         bridge(tap)
         with Sim(str(image), board=str(board), map=str(image.parent / "rtlplayground.map"),
                  args=("--quiet",), stderr=subprocess.DEVNULL) as sim:
-            exercise(sim, tap.fileno(), Path(tmp), args.bin_dir, machine, image)
+            exercise(sim, tap.fileno(), Path(tmp), args.bin_dir, machine, image, args.ram_case)
         isolated()
     print("PASS", machine)
 
