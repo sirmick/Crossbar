@@ -128,7 +128,7 @@ def exercise(image, board):
                                          case == "wrong-path", elapsed())
                 check(accepted == (case in ("confirm", "at-deadline")), ("response", case))
                 if case == "at-deadline":
-                    # Delay a genuine response until the firmware's first expired tick.
+                    # Delay confirmation delivery until the firmware's first expired tick.
                     deadline = int.from_bytes(sim.peek("om_deadline", 2), "little")
                     hit = sim.run_until("ticks", "==", deadline, width=2, max_ms=62000)
                     check(hit is not None and job() == 7 and
