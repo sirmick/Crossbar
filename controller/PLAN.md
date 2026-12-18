@@ -1,6 +1,270 @@
 # RTLPG controller
 
-## Current checkpoint • M3EU, 2026-12-16 UTC
+## Current checkpoint • M4 link simulation, 2026-12-18 UTC
+
+On `controller/m3-integration`, the [replacement agent](M4-link.md)
+recovers 2,907 banked bytes per board against the additive record probe.
+KeepLink has 3,183 bytes free and SWGT024 has 3,139. Generating the hello
+locally with Timer 2, RLDP and xorshift16 costs 190 bytes and frees 14
+bytes of XDATA compared with simulator injection. All 16 isolated
+transport and trial cases passed. Both ordinary managed applications
+match the web-tested images byte for byte. No new hardware acceptance.
+
+The [isolated C peer](M4-link.md#controller-peer) passed the 16-case
+matrix on native Linux, ASan/UBSan and OpenWrt MIPS under QEMU. The Python
+reference checks the C responses. Switch bank usage is unchanged. The
+production daemon stays on M3.
+
+Next add final save evidence so a controller can distinguish confirmed
+RAM from verified startup after an interruption. Keep the link probe in
+simulation and qualify cold-start uniqueness before hardware use.
+Controller-driven web upgrades remain deferred.
+
+For the next session, start with [the peer checks](M4-link.md#reproduce).
+The interruption case cuts power before confirmation. For mid-write
+recovery use the [managed power-cut test](managed.md). Neither the shared
+schema nor M4 has been qualified on physical switches. The earlier
+SWGT024 SFP configuration timing observation still needs bench review.
+
+## M4 record experiment, 2026-12-18 UTC
+
+See [the isolated record checks](../crypto/record.md). Both boards passed
+framing, directional key derivation, authentication, replay and exhaustion
+cases. Native sanitizers and QEMU MIPS passed both roles and transports.
+The probe leaves 276 banked bytes on KeepLink and 232 on SWGT024.
+No new transport is enabled. Next measure replacement of the plaintext
+path and resolve reboot freshness within the available space. Preserve the
+existing web updater. Controller-driven firmware upgrades are deferred.
+
+The [web regression](managed.md#web-update-regression) passed two real
+HTTP uploads to each virtual switch, with an intervening corrupted upload
+refused. Both returned with the original loader, startup sector and web
+access. No bench changes.
+
+## M4 symmetric crypto measurements, 2026-12-18 UTC
+
+See [the M4 plan](M4.md) and [probe results](../crypto/probe.md).
+Both isolated suites passed known answers, independent comparisons,
+sanitizers, QEMU MIPS and both SDCC board simulations. Prefer
+ChaCha20-Poly1305 for the next measurement. It uses 169 more banked
+bytes than AES-128-GCM and about 27% of its active time at 512 bytes.
+The smaller board has 1,267 banked bytes remaining with this probe.
+
+Never reuse plaintext-era keys for privileged control. There is no encrypted
+network path, browser TLS stack or physical rollout in this checkpoint.
+Do not flash the simulator-only probes.
+
+## Shared OM schema, 2026-12-18 UTC
+
+The new `-s-managed` candidates use [OMS1](../om/resource.md) and restore
+serial Tab completion without history. Both board images gained 5,124
+banked bytes from relocation, then spent 1,789 on completion. Net gain
+3,335 bytes each. Internal RAM and the loader layout are unchanged.
+The resource region now has 758 bytes free. Check it alongside code banks
+before adding browser features.
+
+| Board | Free B1/B2/B3 | Total banked free | XDATA to gate |
+|---|---|---:|---:|
+| KeepLink RTL8373 | 1362/1358/1355 B | 4,075 B | 7,496 B |
+| SWGT024 RTL8372 | 1331/1347/1353 B | 4,031 B | 7,496 B |
+
+Both board simulations passed serial completion, corrupted schema rejection,
+UART reset, factory reset, old startup replay and a staged upgrade from
+the preceding managed image. The loader and saved sector stayed identical.
+The packaged browser decoder matched 282 fields, including generated scheduler
+state. The KeepLink HTTP fixture served the same binary as firmware loaded.
+All 32 dense virtual trials passed, including two power cuts. MIPS QEMU
+confirmation passed for both transports on both boards. Minimum observed
+stack headroom was 77 bytes. Peak scheduler pass was 45.908 ms on KeepLink
+and 30.873 ms on SWGT024. The controller catalog is built separately.
+The local output/schema-candidate directory holds checked install images
+and sidecars. No bench flash for this change. Next, verify serial completion,
+browser loading and startup timing on physical hardware when authorized.
+
+## UART firmware acceptance, 2026-12-18 UTC
+
+On controller/m3-integration, installed v0.1.0-75933aae-dirty-managed
+on the KeepLink 8x first and then the SWGT024 512 KiB after the 8x
+passed. These are local candidate builds, not a release. Both boards
+entered their existing loader consoles. Verified the application readback,
+backed up startup privately, tested the XMODEM handshake and sent only
+the matching application. Loader and application CRC checks passed.
+Startup sectors matched byte for byte after installation. The SWGT024
+installation exceeded 100 seconds after transfer, and its first prompt
+took over 35 seconds. Allow for slow flash and boot before intervening.
+
+Both reported deploy idle, zero skipped records, clean settings and
+unchanged public running and saved configuration, VLANs, LAG and IGMP.
+Existing M1 heartbeats resumed on the 8x. The SWGT024 remained unenrolled. The controller service was left unchanged.
+No physical managed configuration deployment was attempted.
+
+Both reported one SFP_CONFIG overrun after startup. This was already
+present on the 8x and new against the SWGT024 baseline. The displayed
+402649 microseconds is a saturated value in sched_bank.c. Neither count
+increased during 40 seconds of concurrent serial reads. Hardware timeout
+counts stayed zero. Investigate SFP configuration timing on the 4+2
+before treating hardware scheduler qualification as complete.
+
+## Managed Apply candidate, 2026-12-18 UTC
+
+Use [the managed profile](managed.md) for the next bench review.
+RX=managed builds one compact application per board with local save and
+a serial-only deploy command. The foreground rtlpgd-managed daemon arms
+one published revision. Enrollment must be saved and clean. Managed
+queries use a distinct kind, so ordinary delivery stays read-only.
+The default service has no operator command channel.
+
+| Target | Free B1/B2/B3 | XDATA | Minimum observed stack left |
+|---|---|---:|---:|
+| KeepLink RTL8373 | 292/204/244 B | 31,732 B | 77 B |
+| SWGT024 RTL8372 | 224/277/195 B | 31,732 B | 77 B |
+
+Both passed the original RAM baseline and cross-bank checks. All banks
+warn. The smallest remaining bank has 195 bytes. Across the managed dense
+runs, the longest observed scheduler pass was 45.908 ms on KeepLink.
+The final native matrix passed 32 cases with serial dispatch after an
+enrollment save and reboot. Ten confirmed saves survived offline boot,
+twenty trials rolled back without saving and two interrupted writes
+booted to defaults and accepted a local change. The MIPS daemon, publisher
+and compiler passed confirmation on both paths and boards under QEMU.
+Ordinary local saves and damaged startup recovery passed independently.
+
+The simulated KeepLink loader upgraded an M1 cb5fda44 application and
+preserved the original startup sector and M1 binding. An unmarked legacy
+registry needs explicit mode selection before managed delivery. The dirty
+SWGT024 bench firmware has no exact source match verified here.
+The subsequent UART acceptance above supersedes the proposed bench order.
+
+## M3T restart and bench baseline, 2026-12-18 UTC
+
+On controller/m3-integration, the [restart simulations](M3T.md#controller-restart)
+passed 12 cases with dense snapshots across both boards and transports.
+Four in-flight confirmations reached the switch after daemon termination.
+Each saved once and booted offline. All eight other attempts rolled back
+without saving. Heartbeats resumed without another deployment.
+[Offline tests](save_boot_test.md) also verified the combined reader on
+both boards with old, new, erased, torn, bad-CRC and interrupted sectors.
+Power was cut in the ordinary simulated writer. This is not an atomic save.
+
+Read-only serial observations on the bench, with the existing firmware:
+
+| Board | Firmware | Startup bytes | Scheduler overruns | Peak pass |
+|---|---|---:|---:|---:|
+| KeepLink RTL8373, 2 MiB | cb5fda44 | 112 | 1, SFP_CONFIG | 402.649 ms |
+| SWGT024 RTL8372, 512 KiB | e760aa7-dirty | 78 | 0 | 43.413 ms |
+
+Both loaders reported present. Both startup records loaded without skips.
+During 40 seconds of concurrent status reads, both kept their initial
+port states, clean configuration and zero hardware timeouts. No new
+overruns. The KeepLink stayed online with another M1 ACK and active LACP. The historical SFP maximum is separate from the 276 µs
+controller task maximum. No physical write, reset or service change.
+
+**Acceptance criterion for interrupted configuration deployment.**
+The switch must boot independently and remain locally recoverable.
+Factory reset, re-enrollment and manual reconfiguration are acceptable.
+Partial application is acceptable if the switch can recover. Atomic
+rollback and a durable controller attempt record are outside this gate.
+
+Both simulated boards passed the [managed power cut](M3T.md#managed-power-cut)
+during a confirmed dense Ethernet save. Each booted to factory settings,
+accepted a local hostname change and left flash outside startup intact.
+
+The managed candidate above supersedes the dualram fixture for physical
+acceptance. The dualram profile remains simulation-only.
+
+## M3T virtual qualification, 2026-12-18 UTC
+
+[Reproduce the stress and fabric tests](M3T.md). On controller/m3-integration
+the same compact dualram SAVE=sim images passed all 18 dense trials.
+The 2,048-byte snapshot fills all 64 VLAN slots. Six trials saved once
+and booted offline with the original binding. Twelve rolled back without
+saving. All ten routed runs served the login page and returned a busy
+serial reply during strict validation. Each run used a fresh namespace.
+
+| Board | Peak Ethernet pass | Peak routed pass | Minimum observed stack left |
+|---|---:|---:|---:|
+| KeepLink RTL8373 | 45.846 ms | 45.865 ms | 77 B |
+| SWGT024 RTL8372 | 30.972 ms | 30.873 ms | 77 B |
+
+The table covers the final dense matrix. An earlier dense KeepLink
+routed run without concurrent reads reached 45.932 ms. Keep the 50 ms
+gate. Timing on physical flash remains unverified.
+
+A separate KeepLink–SWGT024 virtual fabric delivered 12/12 probes
+across VLAN 30 during a local timed management VLAN change. Remote
+management disappeared and returned after rollback. Two SWGT024s
+also passed the companion trunk and cable-pull test. The fabric and
+controller paths are tested separately. No bench changes.
+
+## Combined transport simulation, 2026-12-18 UTC
+
+Use [RX=dualram](M3E.md#combined-transport-simulation) for further
+integration tests. One switch binary per board now handles either enrolled
+transport. The simulation still requires an explicit operator action,
+local opt-in and a fresh fixture for each attempt. Keep the separate
+images for size comparisons. No hardware deployment.
+
+Compact SAVE=sim with OM_HELP=0 and OM_DBG=0 on controller/m3-integration:
+
+| Board | Free bytes B1/B2/B3 | Total free | Peak Ethernet pass | Peak routed pass |
+|---|---|---:|---:|---:|
+| KeepLink RTL8373 | 447/398/360 | 1,205 B | 45.846 ms | 45.865 ms |
+| SWGT024 RTL8372 | 380/349/432 | 1,161 B | 30.855 ms | 30.873 ms |
+
+Compared with the routed-only save profile built from the same sources,
+both boards use 1,057 more banked bytes and 6 more XDATA bytes. The
+combined build passes cross-bank and RAM checks with 89 direct, 8 overlay
+and 3 bit-storage bytes. All banks warn. The space is split across banks
+and cannot be treated as one contiguous allocation. Minimum observed
+stack headroom was 77 bytes.
+
+All 18 virtual network scenarios passed on the combined save images.
+Six confirmed trials saved once and restarted offline. Twelve rolled
+back without saving on lost, mismatched or delayed confirmation.
+Both boards also passed volatile confirmation on each combined path,
+confirmation on the separate save images and the read-only receipt
+suites. All 12 builds passed the original RAM limits. Run the combined
+commands above and the separate Ethernet and routed tests linked below.
+
+No timing gate was relaxed. KeepLink has only 4.135 ms left to the
+50 ms limit in the longest sample. These tests cover a 99-byte public
+snapshot and two separate test daemons. See the dense qualification above for the larger fixture.
+
+## M3E full snapshot simulation, 2026-12-18 UTC
+
+The [trial handoff](M3E-protocol.md#full-snapshot-trials) now queues the
+entire validated merge through the existing OM job. Public fields omitted
+from RC1 take schema defaults. The switch retains the local binding and
+web password. Pending edits, no change, and MAC changes block the trial.
+Keep the management VLAN fixed for network trials and the IP mode and
+configured IP fixed for routed trials. One explicit attempt per fresh
+fixture. No hardware testing or deployment.
+
+On controller/m3-integration with the serial editor cuts, the new
+handoff costs 103 banked bytes on each routed build and adds no XDATA.
+Separate compact SAVE=sim builds with help and debug disabled gave:
+
+| Board | Transport | Free bytes B1/B2/B3 | Peak scheduler pass | Saved bytes |
+|---|---|---:|---:|---:|
+| KeepLink RTL8373 | Ethernet | 949/986/972 | 45.840 ms | 145 |
+| KeepLink RTL8373 | Routed | 805/759/724 | 45.902 ms | 143 |
+| SWGT024 RTL8372 | Ethernet | 918/980/965 | 30.849 ms | 145 |
+| SWGT024 RTL8372 | Routed | 707/753/784 | 30.916 ms | 143 |
+
+Run the [host and serial](sim_apply.md), [Ethernet](l2_rx_test.md)
+and [routed](routed-tests.md) commands. Both boards passed 24 serial
+and 18 network cases combined. The 99-byte snapshot changes hostname,
+VLAN 23, PVIDs, a port name and a static LAG. Six network trials saved
+once and survived offline boot. Twelve rolled back with no save.
+An earlier fixture put the SWGT024 uplink into the LAG and lost
+confirmation. PHY 4 maps to front port 1 there and port 5 on KeepLink.
+The shared fixture now uses ports 2 and 3.
+
+These results cover representative configuration changes and control
+traffic. They do not qualify all forwarding combinations, address
+migration or physical media.
+
+## M3EU, 2026-12-16 UTC
 
 The [single-sector decision](M3E.md#persistence-decision) supersedes
 the earlier journal studies. Verified ec13c1aa from two clean builds,
