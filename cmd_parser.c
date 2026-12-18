@@ -60,11 +60,8 @@ __xdata uint8_t atoi_results_u8;
 #endif
 
 
-// Buffer for writing to flash 0x1fd000, copy to 0x1fe000
+// Shared by the serial and web command parsers.
 __xdata uint8_t cmd_buffer[CMD_BUF_SIZE];
-
-__xdata	char save_cmd;
-
 
 // These variables combined create a Fixed-capacity vector/bounded buffer.
 // `N_WORDS`: The total number of command arguments that can be tracked.
@@ -74,12 +71,9 @@ __xdata	char save_cmd;
 __xdata uint8_t cmd_words_len;
 __xdata uint8_t cmd_words_b[N_WORDS];
 
-__xdata uint8_t cmd_history[CMD_HISTORY_SIZE];
-__xdata uint8_t cmd_history_ptr;	/* 8 bits: CMD_HISTORY_SIZE is 256 */
 __xdata uint8_t cli_job;		/* a dump in progress (cli_job_more) */
 __xdata uint8_t cli_job_sleep;
 __xdata uint8_t cli_job_one;
-static void cmd_save(void);
 
 // Error set by commands
 __xdata uint8_t err_status;
@@ -729,52 +723,17 @@ void cmd_parser(void) __banked
 		} else {
 			cmd_error("Unknown command\n");
 		}
-
-
-		if (save_cmd && cmd_words_len && err_status == ERR_OK)
-			cmd_save();	/* the editor's recall (cmd_editor.c) */
 	}
 }
-
-// Copy the command in cmd_buffer to the history.
-static void cmd_save(void)
-{
-	// Find end of the cmd-buffer, looking for the NUL-byte.
-	uint8_t i = cmd_words_b[cmd_words_len - 1];
-	do {
-		i++;
-	} while(cmd_buffer[i] != NUL);
-
-	cmd_history_ptr = (cmd_history_ptr + i) & CMD_HISTORY_MASK;
-	__xdata uint16_t p = cmd_history_ptr;
-	cmd_history[cmd_history_ptr] = '\n';
-	cmd_history_ptr = (cmd_history_ptr + 1) & CMD_HISTORY_MASK;
-	do {
-		i--;
-		cmd_history[--p & CMD_HISTORY_MASK] = cmd_buffer[i];
-	} while (i);
-}
-
-void clear_command_history(void) __banked
-{
-	cmd_history_ptr = 0;
-	do
-		cmd_history[cmd_history_ptr] = 0;
-	while (++cmd_history_ptr);		/* 8 bits: all 256 */
-	return;
-}
-
 
 void execute_config(void) __banked
 {
 	__xdata uint8_t dflt = 0;
 
 	if (loader_recovery()) {
-		print_string("Recovery boot: using the default configuration\n");
+		print_string("Recovery boot with factory defaults\n");
 		dflt = 1;
 	}
-
-	save_cmd = 0;
 
 	// The saved config is binary records (om.c, DESIGN.md 15.3), loaded into
 	// the candidate. Anything else (blank, bad, old command text) boots on the
@@ -782,9 +741,6 @@ void execute_config(void) __banked
 	if (om_boot_load(dflt) != E_CFGFORMAT_OK && !dflt)
 		om_boot_load(1);
 	om_boot_apply();
-	// Start saving commands to cmd_history
-	clear_command_history();
-	save_cmd = 1;
 }
 
 /*

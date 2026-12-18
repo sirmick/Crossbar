@@ -142,7 +142,7 @@ A Playground for Firmware development for advanced user of RTL8372/RTL8373 based
 > ```
 >
 > A generator builds the firmware's tables, the help text, and the web UI's schema from it.
-> One engine (`om/om.c`) reads, writes, checks, prints, saves and completes the whole tree,
+> One engine (`om/om.c`) reads, writes, checks, prints and saves the whole tree,
 > without naming a single object.
 >
 > What it gives:
@@ -153,7 +153,7 @@ A Playground for Firmware development for advanced user of RTL8372/RTL8373 based
 >   object by object; `diff` shows what will change, `discard` drops it. `apply 60` rolls back
 >   by itself unless you `confirm` within 60 s: a wrong management IP or VLAN undoes itself.
 >   Nothing is saved until `save`.
-> - **Tab completion and help for every field**, from the schema: `help port.3.speed` gives
+> - **Browser Tab completion, [managed serial completion](om/resource.md) and optional CLI help.** `help port.3.speed` gives
 >   the field's text, type and range; a wrong value's error gives the range or the words.
 >   Wildcards set every instance: `set port.*.eee off`.
 > - **A saved config that survives renames and upgrades.** On flash it is binary, keyed by
@@ -161,7 +161,7 @@ A Playground for Firmware development for advanced user of RTL8372/RTL8373 based
 >   and a renamed field keeps its value. Outside the firmware it is always text: `get -s`,
 >   the web download, backups and restores.
 > - **A new field is a line of schema.** Add a `cfg()` line, write what the hardware does
->   with it in the object's `apply` handler; the CLI, help, Tab, saving, the API and the web
+>   with it in the object's `apply` handler; the CLI, help, saving, the API and the web
 >   UI's field come with it ([om/README.md](om/README.md)).
 > - **Room to grow.** The hand-written parsers, printers and JSON pages are gone
 >   (`cmd_parser.c` from 63 KB of source to 17 KB; `rtl837x_stp_cli.c`, `ntp_cli.c`,
@@ -502,7 +502,7 @@ The serial console (115200 8N1) and the web's `POST /cli` take the same lines:
 a verb and a path into one tree of the configuration (`port.3.speed`), the
 state (`state.port.3.link`) and the actions (`do sys.reset`). A change goes to
 the candidate (`set`), takes effect with `apply` (`apply 60`: kept only if you
-`confirm` within 60 s) and survives a restart with `save`. Tab completes,
+`confirm` within 60 s) and survives a restart with `save`. In builds with help,
 `help <path>` explains a field. The whole reference is [doc/cli.md](doc/cli.md);
 how the object model behind it is built, and how to add to it, is
 [om/README.md](om/README.md).

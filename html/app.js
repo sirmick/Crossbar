@@ -17,22 +17,22 @@ var LANG = {
         cl_console: "Console",
         cl_clear: "Clear",
         cl_cand: "Load into candidate",
-        cl_cfg_note: "The saved configuration: what differs from the factory default, as path lines. Load it into the candidate, then Apply and Save in the bar above.",
+        cl_cfg_note: "Saved settings that differ from factory defaults. Edit the lines, load them into the candidate, then Apply and Save.",
         cl_lines: "{n} lines",
-        cl_loaded: "Loaded into the candidate: {n} lines. Apply, then Save.",
-        cl_refused: "{n} lines refused: the candidate keeps the others",
-        cl_hello: "The switch's CLI (doc/cli.md): get, set, del, diff, apply, confirm, discard, load, save, do, help. Tab completes, Up and Down recall.",
+        cl_loaded: "Loaded {n} lines into the candidate. Apply, then Save.",
+        cl_refused: "Rejected {n} lines. The rest are in the candidate.",
+        cl_hello: "get, set, del, diff, apply, confirm, discard, load, save, do, help. Tab completes commands. Up and Down recall them.",
         nav_lldp: "LLDP",
         hdr_dirty: "unsaved changes",
         hdr_dirty_t: "Running config differs from startup config",
         hdr_save: "Save to flash",
-        hdr_save_t: "Persist running configuration to flash",
+        hdr_save_t: "Save running settings for the next boot",
         th_auto: "System",
         th_auto_sel: "System (Selenized)",
         sy_display: "Display",
         sy_leds: "LEDs",
         sy_leds_l: "Front panel",
-        sy_leds_note: "Applies at once; Save to flash keeps it across restarts.",
+        sy_leds_note: "Takes effect immediately. Save to flash to keep it after restart.",
         led_on: "On",
         led_ports: "Port LEDs off",
         led_off: "All off",
@@ -54,15 +54,15 @@ var LANG = {
         stg_saved: "Saved",
         stg_applied: "Applied",
         stg_busy: "Wait for the apply window to end",
-        stg_rolled: "Not confirmed: the switch rolled the change back",
+        stg_rolled: "The switch undid the unconfirmed change.",
         stg_lost: "No answer from the switch",
-        stg_unapplied: "Not applied: the change is still staged",
+        stg_unapplied: "The change is still staged.",
         stg_keep_q: "Keep the last change?",
-        stg_keep_d: "The switch rolls it back in {s} s unless it is confirmed. It may be another client's change: keep it only if it is yours.",
-        sy_move_d: "The management IP changes to {ip}. Open it, log in and keep the change within 2 min, or the switch goes back to {old}.",
+        stg_keep_d: "Confirm only your own change. Otherwise the switch will undo it in {s} s.",
+        sy_move_d: "Log in at {ip} and keep the change within 2 min or the switch will return to {old}.",
         sy_back: "Unconfirmed, the switch is back at {u} after 2 min",
-        sy_dhcp_w: "The switch requests an address via DHCP. There is no rollback: you must find its new IP to reconnect.",
-        sy_pw_w: "Log in again with the new password and keep the change within 2 min, or the switch goes back to the old one.",
+        sy_dhcp_w: "DHCP will assign a new IP. Find it to reconnect. There is no rollback.",
+        sy_pw_w: "Log in with the new password and keep the change within 2 min or the old password will return.",
         stg_discarded: "{e}: the staged changes are discarded",
         stg_failed: "Apply failed: the switch runs the old config",
         stg_confirm: "confirming, {s} s",
@@ -118,7 +118,7 @@ var LANG = {
         pt_speed: "Speed",
         stp_title: "Spanning tree",
         loop_title: "Loop detection",
-        loop_d: "The switch sends a probe on every port and watches for its own probes coming back. While spanning tree is off it blocks one port of each loop it finds, until the loop is gone; with spanning tree on, loops are only reported.",
+        loop_d: "The switch detects loops when its probes return. With spanning tree off, it blocks one port per loop until the loop clears. With spanning tree on, it only reports loops.",
         loop_none: "No loop",
         loop_off: "Off",
         loop_looped: "Looped ports: {p}",
@@ -223,7 +223,7 @@ var LANG = {
         v_notfound: "VLAN {n} not found (a new one can still be created)",
         v_nomember: "Select at least one member port (or delete the VLAN instead)",
         v_vid_err: "VLAN ID already exists",
-        v_mgmt_tt: "The management VLAN cannot be deleted, you need to assign management to another VLAN first.",
+        v_mgmt_tt: "Move management to another VLAN before deleting this one.",
         l2_title: "MAC address table",
         l2_filter: "filter...",
         l2_flush: "Flush learned entries",
@@ -310,17 +310,17 @@ var LANG = {
         sy_ago: "{n} min ago",
         sy_ntp_err: "Enter the host name or IPv4 address of the NTP server",
         sy_ntpint_err: "Poll interval must be 1-1440",
-        sy_time_note: "The switch has no battery backed clock: the time is lost at every restart and set again from the NTP server once the network is up. Save to flash to keep the settings.",
+        sy_time_note: "The clock resets on restart and syncs with NTP once online. Save to flash to keep the settings.",
         sy_sysport_err: "Syslog port must be 1-65535",
         sy_pw_len: "Password: 1-20 bytes",
         sy_pw_space: "Password cannot contain spaces",
         sy_pw_match: "Passwords do not match",
         sy_pw_q: "Change admin password?",
         sy_reboot_q: "Reboot the switch?",
-        sy_reboot_d: "There are UNSAVED changes and they will be lost. Save to flash first if you want to keep them.",
+        sy_reboot_d: "Restarting will discard unsaved changes. Save to flash first to keep them.",
         sy_rebooting: "Rebooting, reconnect in about 20 s",
         fw_title: "Firmware update",
-        fw_intro: "The application: the -install image (the application with the loader; a switch without the loader gets it on the way), or a plain application image. It is staged to flash and CRC-checked; on success the switch reboots and installs it. The startup configuration is kept.",
+        fw_intro: "Upload an application or an -install image. The latter includes the loader for switches without one. The switch stages the image in flash, checks the CRC, then reboots to install it. Startup settings are kept.",
         sy_download: "Download",
         sy_loadfile: "Load file...",
         sy_loaded_note: "Loaded into the editor: check it, then Write to flash",
@@ -2084,6 +2084,7 @@ function fType(id) {
 /* the tips: help -a once a session ("<path> ... \"<tip>\"", '*' for the
  * indices), kept in sessionStorage; then every [data-ft] element's title */
 function fsTips() {
+    if (typeof OM_LAYOUT !== "undefined") return Promise.resolve();
     var key = "rtlTips:" + JSON.stringify(SCHEMA).length;
     try {
         FS.tips = JSON.parse(sessionStorage.getItem(key) || "null");
@@ -5940,6 +5941,17 @@ tabHooks.fw = {
 function schLoad() {
     var tb = $("scht").tBodies[0];
     if (tb.rows.length) return;
+    if (typeof OM_LAYOUT !== "undefined") {
+        Object.keys(SCHEMA).forEach(function(obj) {
+            Object.keys(SCHEMA[obj].f).forEach(function(key) {
+                var v = SCHEMA[obj].f[key], tr = tb.insertRow();
+                tr.insertCell().textContent = key ? obj + "." + key : obj;
+                tr.insertCell().textContent = [OM_T[v[0]] || v[0], v[1], v[2], v[6]].join(" ").trim();
+                tr.insertCell().textContent = fLabel(fId(obj + "." + key));
+            });
+        });
+        return;
+    }
     cli(["help -a"]).then(function(r) {
         var o = r.out[0] || [],
             v = (/^help (\S+)$/.exec(o[0]) || [])[1];

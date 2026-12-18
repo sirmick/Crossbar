@@ -7,6 +7,10 @@
  * Names are case sensitive, NUL terminated and zero padded. */
 #define RC_QUERY 6
 #define RC_REVISION 7
+/* An ordinary read-only publisher must never answer an Apply request. */
+#define RC_APPLIED 10
+#define RC_CONFIRM 11
+#define RC_DEPLOY_QUERY 12
 #define RC_MACHINE_LEN 32
 #define RC_BUILD_LEN 32
 struct rc_query {

@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import sys
 
+from apply_fixture import DECLARATIONS, check_fields
 from compile_test import SCHEMAS, rc
 
 HOST = ctypes.CDLL(str(Path(__file__).parent / "build/sim-apply.so"))
@@ -26,11 +27,12 @@ def publish(machine, image=None):
         # DEFAULT_CONFIG_START in layout.h for compact applications.
         check(image.read_bytes()[0x39000:0x39000 + len(factory)] == factory,
               "unexpected factory RC1")
-    data = rc.txt2bin(schema, lines + ["set sys.hostname " + TRIAL])
+    data = rc.txt2bin(schema, lines + ["set sys.hostname " + TRIAL] + DECLARATIONS)
     skipped = []
-    check(rc.bin2txt(schema, data, skipped=skipped) ==
-          ["sys.hostname " + TRIAL] + rc.bin2txt(schema, factory) and not skipped,
-          "only a hostname change is supported")
+    decoded = rc.bin2txt(schema, data, skipped=skipped)
+    check(not skipped and set(decoded) == set(rc.bin2txt(schema, factory) +
+          ["sys.hostname " + TRIAL] + [line[4:] for line in DECLARATIONS]),
+          "unexpected public snapshot")
     digest = ctypes.create_string_buffer(32)
     check(HOST.publish_fixture(bytes(data), len(data), digest), "publication")
     check(digest.raw == hashlib.sha256(data).digest(), "digest")
@@ -69,12 +71,12 @@ def exercise(image, board):
         sim.run(10)
         return sim.uart_text()
 
-    def hostname():
-        sim.uart_write("get sys.hostname\r")
+    def field(path):
+        sim.uart_write("get " + path + "\r")
         reply = prompt()
-        names = re.findall(r"^sys\.hostname ([^\r\n]+)", reply, re.M)
-        check(len(names) == 1 and "\nok\n" in reply, repr(reply))
-        return names[0]
+        values = re.findall("^" + re.escape(path) + r" ([^\r\n]+)", reply, re.M)
+        check(len(values) == 1 and "\nok\n" in reply, "missing " + path)
+        return values[0]
 
     def no_flash():
         base = sim.sym("sched_st_runs")[1]
@@ -87,13 +89,44 @@ def exercise(image, board):
     def idle():
         prompt()
         sim.run(1100)
-        name = hostname()
+        name = field("sys.hostname")
         check(job() == 0 and name != TRIAL, ("unexpected dispatch", job(), name))
         no_flash()
         return name
 
     def elapsed():
         return (sim.time()[1] - start) // 1000
+
+    # Feed correctly hashed RC1 directly to the receiver. The public
+    # compiler would reject the private and inconsistent declarations.
+    schema = SCHEMAS[machine]
+    factory = ["set mgmt.ip 192.168.10.247", "set mgmt.gateway 192.168.10.1"]
+    for case, extra in (
+            ("identical", []),
+            ("identity", ["set sys.mac 02:03:04:05:06:07"]),
+            ("unknown-vlan", ["set port.2.pvid 23"]),
+            ("lag-pvid", ["set lag.1.mode static", "set lag.1.members 2-3", "set port.2.pvid 0"]),
+            ("private", ["set web.password fixture"]),
+            ("binding", ["set controller.address 192.0.2.1"])):
+        data = rc.txt2bin(schema, factory + extra)
+        with Sim(str(image), board=str(board), args=("--quiet",),
+                 map=str(image.parent / "rtlplayground.map")) as sim:
+            idle()
+            size = sim.sym("cfg_cand")[1] - sim.sym("cfg_run")[1]
+            check(size > 0, "unexpected OM layout")
+
+            def copies():
+                return tuple(sim.peek(symbol, size) for symbol in ("cfg_run", "cfg_cand", "cfg_roll"))
+
+            before = copies()
+            sim.poke("sim_payload", data)
+            sim.poke("sim_offer", b"\x01" + len(data).to_bytes(2, "little") + hashlib.sha256(data).digest())
+            sim.poke("sim_job", b"\x06")
+            sim.run_until("sim_job", ">", 6, width=1, max_ms=15000)
+            check(job() == 10 and copies() == before and sim.peek("sim_result", 2) == bytes(2),
+                  ("target not cleanly rejected", case, job()))
+            no_flash()
+            print(machine, case, "rejected", flush=True)
 
     for case in ("reboot", "confirm", "timeout", "wrong-id", "wrong-path", "at-deadline"):
         data, offer = publish(machine, image)
@@ -153,7 +186,9 @@ def exercise(image, board):
                 else:
                     check(HOST.expired(attempt, end), "expected controller expiry")
                 sim.run(1100)
-            final = hostname()
+            if case == "confirm":
+                check_fields(field)
+            final = field("sys.hostname")
             no_flash()
             check(job() == terminal, "terminal state changed")
             check(final == (TRIAL if case == "confirm" else original), (case, final))

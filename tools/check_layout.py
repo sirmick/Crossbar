@@ -67,6 +67,7 @@ def main(argv):
     ap.add_argument("--image")
     ap.add_argument("--default-cfg")
     ap.add_argument("--default-room", type=num)
+    ap.add_argument("--schema-blob")
     ap.add_argument("--help-blob")
     ap.add_argument("--help-at", type=num)
     ap.add_argument("--help-end", type=num)
@@ -95,6 +96,13 @@ def main(argv):
         starts = dict(re.findall(r"#define FDATA_START_(\w+) (0x[0-9a-fA-F]+)", defs))
         sizes = dict(re.findall(r"#define FDATA_SIZE_(\w+) (\d+)", defs))
         web_end = max((int(starts[k], 16) + int(sizes[k]) for k in starts), default=a.html)
+        if a.schema_blob:
+            schema = open(a.schema_blob, "rb").read()
+            start = int(starts.get("schema_bin", "0"), 16)
+            if not start or int(sizes.get("schema_bin", "0")) != len(schema) or schema[:4] != b"OMS1":
+                bad.append("missing or invalid schema.bin in HTTP index")
+            elif a.image and open(a.image, "rb").read()[start:start + len(schema)] != schema:
+                bad.append("schema.bin differs from the generated resource")
         if web_end > a.default_config:
             bad.append(f"web UI ends at 0x{web_end:x}, past the default config at 0x{a.default_config:x}")
 

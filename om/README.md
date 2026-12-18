@@ -22,7 +22,7 @@ differ, the code and this file win.
 | `schema/*.py` | The schema: every object, field and action, with its type, default, limits, tip and handler names. The one source of truth. |
 | `schema/registry.txt` | Stable IDs for every object and field (`obj`, `field`), and for state (`sobj`, `sfield`). Appended by the generator, never edited. |
 | `tools/om_gen.py` | The generator: reads the schema and the registry, writes the tables, the help text and the web UI's `html/schema.js`. |
-| `om/om.c` | The engine: the verbs, path lookup, value parse and print, the copies, apply and rollback, the binary saved config, help, Tab. Generic: no object is named in it. |
+| `om/om.c` | The engine: the verbs, path lookup, value parse and print, the copies, apply and rollback, the binary saved config and help. Generic: no object is named in it. |
 | `om/om.h` | The engine's interface to the handlers (types, `OM_OK`/`OM_ERR`, `om_fail()`, the copies `cfg_run`/`cfg_cand`/`cfg_roll`). |
 | `om/om_<area>.c` | Handlers: the code that knows the hardware. `om_port.c`, `om_vlan.c`, `om_lag.c`, `om_stp.c`, `om_sys.c`, `om_svc.c` (dns, ntp, syslog, web, mgmt), `om_health.c`, `om_dbg.c`. Some handlers live next to their subsystem (`dns.c`'s `om_get_dns`). |
 | `om/om_job.c` | The `cfg` scheduler job: apply, the confirm window, rollback, a step at a time. |
@@ -93,7 +93,7 @@ A step that bounds its own work checks the clock with `step_time.h`:
 `if (STEP_PAST(2000))` means the step has run 2 ms. The simulator runs
 banked code about 2x faster than the 4+2 does, so budgets are set with room.
 
-## Help, Tab, the web UI's strings
+## Help and web UI strings
 
 Each field's `tip=` is its help text. The generator packs the tips into
 `help.bin` (`help`, `help <path>`, `help -a`; `OM_HELP=0` leaves it out).
@@ -109,8 +109,9 @@ The UI names a field by path (`data-f="mgmt.ip"` in `index.html`, or
 English is never in the UI's own tables for a field. `test/test_ui_keys.py`
 checks that every path and override ID exists.
 
-Tab completion on the console is the engine's (`om_tab()`). The web's CLI page
-completes in the browser, from `schema.js`.
+Managed builds use the [shared binary schema](resource.md) instead.
+They restore serial Tab completion and keep extended help in a controller
+sidecar. The browser keeps its own command history in both profiles.
 
 ## Adding to it
 
@@ -148,7 +149,7 @@ and add a new name. The generator refuses a type change.
 
 **Testing.** `make -C test` builds `om.c` on the host, against the real schema
 plus `test/om_schema/` (`test_om.c`: verbs, copies, apply, save and load,
-help, Tab, at maximum table sizes). In the simulator (ovs-rtlpg's rtlsim), the
+help, at maximum table sizes). In the simulator (ovs-rtlpg's rtlsim), the
 whole firmware runs: `tools/ui_sim.py` serves its web UI, and the old-vs-new
 harness compares it with the firmware before the object model.
 

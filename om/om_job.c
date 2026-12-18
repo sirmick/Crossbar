@@ -16,7 +16,7 @@
 #include "om_gen.h"
 #endif
 
-#ifdef CONFIG_RX_SIM
+#ifdef OM_TRIAL
 __xdata uint16_t om_deadline;
 #endif
 static __xdata uint8_t cfg_slot, cfg_r, cfg_w;
@@ -57,7 +57,7 @@ STEP(cfg, apply)
 		return S_CFG_SETTLE;		/* exit: applied, no window */
 	}
 	om_apply_st = E_CFGAPPLY_CONFIRM;
-#ifdef CONFIG_RX_SIM
+#ifdef OM_TRIAL
 	if (om_trial) {
 		/* Absolute 200 Hz deadline avoids accumulated sleep rounding. */
 		om_deadline = sched_ticks() + 60u * 200;
@@ -74,7 +74,7 @@ STEP(cfg, window)
 		om_settle(OM_A_DONE);
 		return S_CFG_SETTLE;		/* exit: confirmed */
 	}
-#ifdef CONFIG_RX_SIM
+#ifdef OM_TRIAL
 	if (om_trial)
 		om_confirm_s = 0;
 #endif

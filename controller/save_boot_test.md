@@ -18,12 +18,13 @@ for m in KEEPLINK_KP_9000_9XHPML_V1_2 SWGT024_V2_0_UNMANAGED; do
     flags=(MACHINE="$m" LAYOUT=compact OM_DBG=0 OM_HELP=0)
     writer=$(build_app "${flags[@]}")
     flags+=(DIGEST=1 OM_STRICT=1 SAVE=sim)
-    l2=$(build_app "${flags[@]}" RX=l2ram)
-    routed=$(build_app "${flags[@]}" RX=routedram)
-    python3 -B controller/save_boot_test.py "$writer" --reader "$l2" --reader "$routed"
+    dual=$(build_app "${flags[@]}" RX=dualram)
+    python3 -B controller/save_boot_test.py "$writer" --reader "$dual"
 done
 ```
 
+For separate Ethernet and routed readers add RX=l2ram and RX=routedram
+builds with the same flags and pass each as another `--reader`.
 For split builds use absolute paths to existing applications in the Python
 command. To run only the ordinary tests omit both reader arguments and
 build only the writer. Keep each board's build steps sequential because

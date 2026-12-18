@@ -60,7 +60,7 @@ From the 2026-11-19 notes ([README.md](README.md)) and the 2026-11-20 discussion
    `save` writes running to flash.
 5. **Generated, not hand-written**: structs, tables, dispatch, schema.js, the
    Python client, docs and most tests come from the schema.
-6. **Tab completion** from the same tables.
+6. **Browser Tab completion** from the generated schema.
 7. **The saved config is binary on flash, text everywhere else** (2026-11-20;
    confirms decision 3 of 2026-11-19). Tagged records keyed by stable numeric IDs
    from the path registry, defaults omitted (15.3). Nobody sees the binary: `get -s`,
@@ -1273,7 +1273,7 @@ field, decimal → index (checked against count or the keyed entries), `*` → a
 wildcard flag on the cursor. `om_next()` advances a cursor through every field
 under a prefix, skipping fields whose `when` fails on this board and, for `get -d`
 and `save`, fields equal to the default. The same cursor drives `get`, `diff`,
-`save`, tab completion and the web continuation.
+`save` and the web continuation.
 
 ### 12.4 set and check
 
@@ -1298,21 +1298,17 @@ its instance from `om_key` (7.8).
 
 ## 13. Tab completion and the line editor
 
-In `cmd_editor.c`, which already handles the line:
+The serial editor supports insertion, Left, Right, Backspace and Delete.
+The [managed resource profile](resource.md) completes verbs and paths
+on the UART. Other serial builds ignore Tab. Up and Down are disabled.
+The browser CLI uses the generated schema and keeps its own history.
 
-- **TAB** completes the word under the cursor: a verb in word 1; then path segments
-  (object and field names from `om_obj[]`/`om_field[]`; indices from the count, the
-  existing keyed entries, or the board's ports, honouring `when`); then the value
-  (enum and flag words, `on/off`, `saved/default` for `load`). One match: complete
-  and add `.` or a space. Several: complete the common prefix; a second TAB lists
-  them (on a new line, then redraws the prompt and the line).
 - **Help** (the owner, 2026-11-20): help is the CLI's, English only, one source
   (the schema's `tip=` strings), and **optional**: `OM_HELP=0` compiles it out, with
   its text, for builds that are tight on space (then `help` says so, one line).
-  - `h`, `help` and `?` are one command. Alone: one line per verb with its usage, and
-    a line about Tab. With a path (`help port`, `help port.2`, `help port.2.speed`,
+  - `h`, `help` and `?` are one command. Alone, they list the verbs. With a path (`help port`, `help port.2`, `help port.2.speed`,
     `help state.port`): the object's tip and index form, then one line per field.
-    Tab completes after `help`, for discovery. `?` is help only as the first word of
+    `?` is help only as the first word of
     a line; typed elsewhere it's a character (passwords).
   - **The help line is an interface** (the schema page below, and the owner's planned
     CLI-based mini UI parse it), so its format is fixed and versioned:
@@ -1330,16 +1326,8 @@ In `cmd_editor.c`, which already handles the line:
     object and field. A small generic renderer (< 1 KB of app.js), never stale;
     with OM_HELP=0 it says help isn't in this build.
   (The `?` key of the original design was dropped in P3D for bytes.)
-- The candidate walk is `om_next()` over one level, so completion is a few hundred
-  bytes of editor code on top of the engine.
-- **History**: up/down recall over a small ring (512 B) local to the editor. The
-  2 KiB `cmd_history` ring and its role in saving go.
 - **Prompt**: `<hostname>[*]> ` with `*` while the candidate differs from running,
   and `[confirm 42]` during a confirm window.
-
-The web console card gets the same completion through `POST /cli` with a
-`complete <line>` request (an internal verb that returns the candidate words); the
-UI's path inputs use schema.js directly.
 
 ---
 

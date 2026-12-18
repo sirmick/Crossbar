@@ -344,7 +344,7 @@ want = ["The switch: its name and its LEDs", "The name the switch sends in LLDP 
         "", 'unit s "The seconds since the switch started']
 check(got == want, "the entries decode to the tips, a unit's token first", repr(got))
 usage, _ = help_text(b, 2, help_row(b, 2))
-check(usage.startswith("get [-c|-s|-d] PATH...\nset PATH VALUE\n") and usage.endswith("Tab completes\n"),
+check(usage.startswith("get [-c|-s|-d] PATH...\nset PATH VALUE\n") and usage.endswith("help [-a|PATH]\n"),
       "the verbs' usage after the objects'", repr(usage))
 rc, out, b, h = help_gen(HS, 200)
 check(rc != 0 and "the help blob's objects, verbs, config and actions are" in out and "over its 200 B" in out

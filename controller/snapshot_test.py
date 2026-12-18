@@ -17,7 +17,7 @@ def saved(cmd):
     return body[:-3]
 
 
-def web_export(password, d):
+def web_export(password, d, schema=None):
     # The terminal input and cookies stay in this private fixture.
     jar = d / 'cookies'
     curl = ['curl', '-q', '--noproxy', '*', '-sS', '--max-time', '10']
@@ -27,6 +27,14 @@ def web_export(password, d):
                             input=b'pwd=' + password, capture_output=True)
     check(result.returncode == 0 and result.stdout.endswith(b'/index.html'),
           'nondefault web login failed')
+    if schema is not None:
+        result = subprocess.run([*curl, '-f', '-b', jar, '-D', str(d / 'headers'),
+                                 'http://' + CLIENT + '/schema.bin'], capture_output=True)
+        headers = (d / 'headers').read_bytes().lower()
+        check(result.returncode == 0 and b'application/octet-stream' in headers and
+              b'content-encoding:' not in headers and result.stdout == schema,
+              'web schema differs from firmware resource')
+        print('PASS authenticated schema.bin byte comparison', flush=True)
     result = subprocess.run([*curl, '-f', '-b', jar, 'http://' + CLIENT + '/config'],
                             capture_output=True)
     check(result.returncode == 0, 'configuration download failed')
@@ -73,7 +81,8 @@ def main():
                   and b'web.password' not in export, 'protected fields exported')
             ingest(b'ok\n', 1)
             check(not config.exists(), 'empty import created a snapshot')
-            download = web_export(password, d)
+            schema = args.image.parent / 'om/schema.bin'
+            download = web_export(password, d, schema.read_bytes() if '-s-managed-' in args.image.name else None)
             check(download == export, 'web and serial exports differ')
             ingest(download, 0)
             check(config.stat().st_mode & 0o777 == 0o600, 'wrong snapshot mode')

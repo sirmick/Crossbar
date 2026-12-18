@@ -11,7 +11,7 @@ enum apply_status {
 };
 
 /* One zero-initialized object per enrollment, owned by the event loop.
- * Restore logical state (including id) and call apply_interrupt on restart.
+ * If restoring a checkpoint, restore the id and call apply_interrupt.
  * No raw struct disk format. confirmed is historical evidence, never a
  * claim about current startup. revision zero means no snapshot yet. */
 struct apply {
@@ -30,7 +30,7 @@ bool apply_publish(struct apply *a, const struct publication *p);
  * Otherwise pass APPLY_OFFLINE, even if an old response claimed success.
  * After expiry require fresh inspection of trial settlement before retry.
  * After uncertainty also inspect startup. A timeout cannot prove undo.
- * Checkpoint before sending. Zero means don't send. Times are monotonic ms. */
+ * Zero means don't send. Times are monotonic ms. */
 uint64_t apply_start(struct apply *a, uint64_t revision, enum apply_path path,
                      uint64_t now, bool inspected);
 void apply_tick(struct apply *a, uint64_t now);

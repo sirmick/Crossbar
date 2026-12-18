@@ -285,3 +285,8 @@ clean:
 test-ram-apply:
 	$(MAKE) BUILDDIR=$(BUILDDIR)/ram CC="$(CC) -DOM_STRICT=1 -DCONFIG_RX_SIM" $(BUILDDIR)/ram/test_om
 	$(BUILDDIR)/ram/test_om
+
+.PHONY: test-managed-apply
+test-managed-apply:
+	$(MAKE) BUILDDIR=$(BUILDDIR)/managed CC="$(CC) -DOM_STRICT=1 -DCONFIG_RX_MANAGED -DCONFIG_RX_NETRAM" $(BUILDDIR)/managed/test_om
+	$(BUILDDIR)/managed/test_om

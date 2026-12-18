@@ -30,7 +30,7 @@ fires — so it drops straight into CI.
   against; **`stub/`** stands in for the two headers only a firmware build
   generates, so the harness needs no SDCC build first.
 - **`support.c` / `support.h`** mock the hardware edges: the 16-byte serial ring
-  (`sbuf`), the command/history buffers, and the character-output sink
+  (`sbuf`), the command buffers, and the character-output sink
   (`write_char` etc.). Buffers are sized **exactly** as on target, so ASan
   redzones catch the same off-by-one overflows the 8051 hits.
 - Builds define **`RTLP_HOST_TEST`**, which hides the firmware's libc-named

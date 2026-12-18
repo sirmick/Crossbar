@@ -1,6 +1,13 @@
 # rtlpgd • Ethernet and routed adoption
 
-See [the plan](PLAN.md). Each daemon instance manages one explicitly nominated switch. It records ownership and liveness. After enrollment the operator can [import a first saved snapshot](import.md) without overwriting an existing file. The [M3D simulation](M3D.md) exercises explicit publication and read-only transfer. Device-side installation, cryptographic authentication and encryption remain pending. Use an isolated bench VLAN. A participant on this segment may read or replay credentials, impersonate a peer or disrupt adoption. An ACK is a liveness indication, not proof of identity.
+See [the plan](PLAN.md). Each daemon instance manages one explicitly nominated switch. It records ownership and liveness. After enrollment the operator can [import a first saved snapshot](import.md) without overwriting an existing file. The [M3D simulation](M3D.md) exercises explicit publication and read-only transfer. Authenticated and encrypted transport remains pending. Use an isolated bench VLAN. A participant on this segment may read or replay credentials, impersonate a peer or disrupt adoption. An ACK is a liveness indication, not proof of identity.
+
+## Managed Apply candidate
+
+For explicit deployment, see the [managed bench profile](managed.md).
+It uses a separate foreground daemon and a serial command on the switch.
+The regular daemon and systemd service below do not arm deployments.
+For the optional static help catalog, see [schema sidecars](../om/resource.md#controller-help).
 
 ## Run the daemon
 

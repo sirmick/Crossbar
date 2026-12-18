@@ -133,7 +133,7 @@ int main(void)
 	}
 	struct rc_l2_get applied={.control=q.control,.revision={[7]=1}};
 	memset(applied.control.p.key,0,RC_KEY);
-	applied.control.p.kind=SIM_APPLIED;
+	applied.control.p.kind=RC_APPLIED;
 #define REPORT() delivery_applied(&d,-1,&source,&applied,false)
 	static const char rrq[]="\0\1config.bin\0octet";
 	enum { CANCEL, EXHAUST, UNSENT, SUCCESS };
@@ -216,10 +216,10 @@ int main(void)
 	d=ready;
 	REPORT();
 	REPORT();
-	applied.control.p.kind=SIM_CONFIRM;
+	applied.control.p.kind=RC_CONFIRM;
 	assert(confirms==1 && !memcmp(&confirmed,&applied,sizeof applied));
 	assert(d.trial.status==APPLY_CONFIRMING && !d.trial.confirmed.revision);
-	applied.control.p.kind=SIM_APPLIED;
+	applied.control.p.kind=RC_APPLIED;
 	/* Two sockets may wake together. Only a current final ACK can qualify
 	 * this very APPLIED. A later ACK must never revive an early report. */
 	enum { EARLY, ERROR_PACKET, OFFER_EXPIRED, TRIAL_EXPIRED, RECONNECT, FINAL_ACK };

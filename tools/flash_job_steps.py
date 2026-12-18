@@ -49,7 +49,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rtlpg_client  # noqa: E402  the codec's crc16
 
 CONFIG_START, CONFIG_LEN = 0x7f000, 0x1000	# layout.h, compact
-DEFAULT_CONFIG_START = 0x39000
 DEFAULT_CONFIG_LEN = 0x200			# the config; the help blob after it isn't copied
 UPLOAD_START = 0x40000
 LDR_BOOTCNT = 0x3a000				# layout.h
@@ -365,7 +364,9 @@ def main(argv):
         r.b.sim.run_until_uart("Written default config to flash", 5000)
         steps = xsteps(r)
         r.b.sim.run(3000)
-        default = r.b.flash(DEFAULT_CONFIG_START, CONFIG_LEN)
+        import layout
+        defs = "-DLAYOUT_COMPACT" + (" -DOM_RESOURCE" if "-s-managed-" in a.image else "")
+        default = r.b.flash(layout.read(defs)["DEFAULT_CONFIG_START"], DEFAULT_CONFIG_LEN)
         cfg = r.b.flash(CONFIG_START, CONFIG_LEN)
         out = r.b.pending() + r.b.sim.uart_text()
         n, c = struct.unpack("<HH", cfg[4:8])		# P3B: the default is binary records too

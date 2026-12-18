@@ -82,7 +82,10 @@ but exceeded the internal RAM baseline (107 vs 90 data bytes, 4 vs 3 bit
 storage bytes). M3EM tracks that issue separately. Neither profile is
 qualified for deployment.
 
-## M3EX hostname trial
+## M3EX snapshot trial
+
+For both transports in one switch image, use the
+[combined simulation commands](M3E.md#combined-transport-simulation).
 
 Use the same simulator and bridge with the test-only native daemon.
 For split builds set BIN to the directory containing rtlpgd-ram,
@@ -104,11 +107,12 @@ for m in KEEPLINK_KP_9000_9XHPML_V1_2 SWGT024_V2_0_UNMANAGED; do
 done
 ```
 
-Each invocation enrolls a fresh switch in RAM, publishes the 52-byte
-hostname fixture and checks for idle through an acknowledged heartbeat.
+Each invocation enrolls a fresh switch in RAM, publishes the 99-byte
+[shared snapshot](sim_apply.md) and checks for idle through an acknowledged heartbeat.
 The harness sends `apply 1` on stdin, waits for `armed 1`, checks idle
 again and writes job 6 once. At job 7 it checks the live hostname and
-compares both OM copies with the enrolled baseline except for the name.
+compares running and candidate with the validated merge and the rollback
+copy with the original enrolled settings.
 The relay checks APPLIED and CONFIRM against sequence 1 and revision 1.
 
 - **confirm** forwards CONFIRM and requires job 9 with the new name
@@ -186,14 +190,14 @@ done
 ```
 
 The harness requires an application ending in `-rx-l2ram-save.bin` and
-firmware reporting `-l2save`. The M3EX operator dispatch, hostname-only
+firmware reporting `-l2save`. The M3EX operator dispatch, snapshot
 comparison and wire checks still apply. No flash job may precede CONFIRM.
 Lost, wrong-sequence and held-through-reconnect responses must leave save
 idle, with zero flash steps and both original OM copies restored at job 10.
 
 For **confirm**, watch the first change from job 7 after injecting CONFIRM.
 Require job 12, one erase and one completion, program and verify activity,
-a finished FL_SAVE and UART status `done` with 98 saved bytes. The 52 public
+a finished FL_SAVE and UART status `done` with 145 saved bytes. The 99 public
 bytes gain the original 46-byte M1 binding. Job 9 proves only RAM settlement.
 Check heartbeat progress and stable settings for another 61 simulated
 seconds, stop the daemon, recheck the save and call `sim.reset()` once.

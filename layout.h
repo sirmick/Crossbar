@@ -17,7 +17,8 @@
  * Compact, -DLAYOUT_COMPACT (232 KiB image; web updates fit a 512 KiB flash,
  * with or without the loader - loader layout 2):
  *   0x00000 code (<=3 banks; with the loader, the loader is here and the app's
- *   home bank sits in the slot), 0x28000 web UI, 0x39000 default config,
+ *   home bank sits in the slot), 0x28000 web UI, default config at
+ *   0x39000 or 0x39dfc with OM_RESOURCE (schema.bin in the web UI),
  *   0x39ffe CRC; 0x3a000 the loader's data; an upload (web or XMODEM) is
  *   staged at 0x40000, a loader update at 0x7a000; the saved config is at
  *   0x7f000.
@@ -25,8 +26,15 @@
 #ifdef LAYOUT_COMPACT
 #define IMAGE_SIZE           0x3a000
 #define HTML_START           0x28000
+#ifdef OM_RESOURCE
+/* Read-only factory data needs no erase alignment. Keep the last two
+ * bytes before the application CRC as padding for 4-byte SPI reads. */
+#define DEFAULT_CONFIG_START 0x39dfc
+#define HELP_START           0x39ffe
+#else
 #define DEFAULT_CONFIG_START 0x39000
 #define HELP_START           0x39200
+#endif
 #define HELP_END             0x39ffe
 #define UPLOAD_START         0x40000
 #define CONFIG_START         0x7f000
@@ -48,7 +56,7 @@
 #define LDR_LAYOUT           1
 #endif
 #define CONFIG_LEN 0x1000
-/* The default config sector: the config in its first DEFAULT_CONFIG_LEN
+/* Classic default config sector: the config in its first DEFAULT_CONFIG_LEN
  * bytes (a factory reset copies those), then the help blob (om_gen.py
  * --help-blob) from HELP_START to HELP_END, short of the compact image's CRC */
 #define DEFAULT_CONFIG_LEN   0x200
@@ -111,7 +119,7 @@
 #define FLASH_NEEDED_FOR_UPDATE FIRMWARE_UPLOAD_END
 #endif
 
-#if (IMAGE_SIZE % 0x1000) || (CONFIG_START % 0x1000) || (DEFAULT_CONFIG_START % 0x1000) || (UPLOAD_START % 0x1000)
+#if (IMAGE_SIZE % 0x1000) || (CONFIG_START % 0x1000) || (UPLOAD_START % 0x1000)
 #error "flash layout: image, upload and config sectors must be 4 KiB aligned"
 #endif
 #if IMAGE_COPY_LEN % 0x1000
@@ -120,7 +128,11 @@
 #if !(HTML_START < DEFAULT_CONFIG_START && DEFAULT_CONFIG_START < IMAGE_SIZE)
 #error "flash layout: the web UI, then the default config, must lie inside the image"
 #endif
-#if HELP_START != DEFAULT_CONFIG_START + DEFAULT_CONFIG_LEN || HELP_END != DEFAULT_CONFIG_START + CONFIG_LEN - 2
+#ifdef OM_RESOURCE
+#if OM_HELP || DEFAULT_CONFIG_START + DEFAULT_CONFIG_LEN > IMAGE_SIZE - 2 || (DEFAULT_CONFIG_START % 4)
+#error "shared schema requires aligned factory data before CRC and no embedded help"
+#endif
+#elif (DEFAULT_CONFIG_START % 0x1000) || HELP_START != DEFAULT_CONFIG_START + DEFAULT_CONFIG_LEN || HELP_END != DEFAULT_CONFIG_START + CONFIG_LEN - 2
 #error "flash layout: the help blob is the default config sector's tail, short of its last 2 B"
 #endif
 #if UPLOAD_START < IMAGE_SIZE

@@ -15,7 +15,7 @@ struct tftp {
 	struct sockaddr_in local, client;
 	uint64_t deadline;
 	unsigned retries, block;
-#ifdef SIM_ROUTED_RAM
+#if defined(SIM_ROUTED_RAM) || defined(MANAGED_APPLY)
 	unsigned sent;
 #endif
 	size_t len;
@@ -109,7 +109,7 @@ static int transmit(struct tftp *s, uint64_t now)
 	s->deadline = now + INTERVAL;
 	ssize_t sent = sendto(s->transfer, pkt, n+4, 0, (struct sockaddr *)&s->client,
 	                      sizeof(s->client));
-#ifdef SIM_ROUTED_RAM
+#if defined(SIM_ROUTED_RAM) || defined(MANAGED_APPLY)
 	if (sent == (ssize_t)n+4)
 		s->sent = s->block;
 #endif
@@ -178,15 +178,15 @@ static int receive_one(struct tftp *s, int fd, uint64_t now)
 		/* Ignore duplicate ACKs. Only a timeout resends subsequent DATA. */
 		if (n != 4 || p[0] || p[1] != ACK || p[2] || p[3] != s->block)
 			return 0;
-#ifdef SIM_ROUTED_RAM
+#if defined(SIM_ROUTED_RAM) || defined(MANAGED_APPLY)
 		if (s->sent != s->block)
 			return 0;
 #endif
 		/* Equality requires a final empty DATA block. */
 		if (s->block * TFTP_BLOCK > s->len) {
 			finish(s);
-#ifdef SIM_ROUTED_RAM
-			return 1; /* Only a final ACK authorizes the simulated trial. */
+#if defined(SIM_ROUTED_RAM) || defined(MANAGED_APPLY)
+			return 1; /* Only a final ACK authorizes confirmation. */
 #else
 			return 0;
 #endif

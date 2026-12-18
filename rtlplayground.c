@@ -1627,6 +1627,18 @@ static void firmware_init(void)
 
 	// Before the config, so a "led off" in it keeps the system LED dark
 	set_sys_led_state(SYS_LED_ON);
+#ifdef OM_RESOURCE
+	if (!om_resource_load() && !om_resource_load()) {
+		/* Never confirm this boot or write startup using a broken schema.
+		 * UART double Ctrl-R remains usable to enter loader recovery. */
+		print_string("Schema CRC failed. Reset for loader recovery\n");
+		serial_reset_ok = 1;
+		if (serial_reset_pending)
+			reset_chip(CRASH_CTRL_R);
+		for (;;)
+			PCON |= 1;  /* Sleep between UART and timer interrupts. */
+	}
+#endif
 	om_init();
 	execute_config();
 	// After the config so the entry lands in the final management VLAN

@@ -9,7 +9,12 @@ void cmd_edit(void) __banked;
 /* The console's line (console.md): complete when con_line_ready; cli copies it */
 extern __xdata uint8_t con_line[];
 extern __xdata uint8_t con_line_ready;
-extern __xdata uint8_t cursor, cmd_line_len;	/* the editor's: om_tab() types into the line */
-extern __xdata uint8_t con_tab;		/* OM_TAB_MORE: a Tab's walk goes on (the con task yields) */
+
+#ifdef OM_RESOURCE
+extern __xdata uint8_t cursor, cmd_line_len, con_tab;
+#define OM_TAB_MORE 2
+#define OM_TAB_NEW 3
+uint8_t om_tab(uint8_t arg) __banked;
+#endif
 
 #endif

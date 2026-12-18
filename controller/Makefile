@@ -13,6 +13,30 @@ build/rtlpgd: $(DAEMON_SRC) delivery.h ../shared/l2_config.h $(PUBLISH_HEADERS)
 	mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(DAEMON_SRC) $(LDFLAGS)
 
+# Build-time sidecars for the controller UI. No Python on the router.
+SCHEMA_HELP ?= $(wildcard ../output/*-compact-schema-*-rx-managed/om/schema-help.json)
+.PHONY: schema-help
+schema-help:
+	python3 -B codec/help_catalog.py build/schema $(SCHEMA_HELP)
+
+# Explicit operator control, isolated management networks only.
+build/rtlpgd-managed: $(DAEMON_SRC) delivery.h ../shared/l2_config.h $(PUBLISH_HEADERS) apply.c apply.h
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DMANAGED_APPLY -o $@ $(DAEMON_SRC) apply.c $(LDFLAGS)
+
+MANAGED_TEST = -DMANAGED_APPLY $(L2_TEST_SRC) apply.c
+.PHONY: test-managed test-managed-mips
+test-managed: build/rtlpgd-managed
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(PUBLISH_SAN) -o build/managed-test $(MANAGED_TEST) $(LDFLAGS)
+	build/managed-test
+
+test-managed-mips:
+	test "$(words $(PUBLISH_TC))" = 1
+	mkdir -p build
+	$(PUBLISH_TC)/bin/mips-openwrt-linux-gcc $(CFLAGS) -DMANAGED_APPLY -s -o build/rtlpgd-managed-mips $(DAEMON_SRC) apply.c
+	$(PUBLISH_TC)/bin/mips-openwrt-linux-gcc $(CFLAGS) -o build/managed-test-mips $(MANAGED_TEST)
+	qemu-mips -L $(PUBLISH_TC) build/managed-test-mips
+
 # Isolated M3EX simulator only. Never part of all.
 build/rtlpgd-ram: $(DAEMON_SRC) delivery.h ../shared/l2_config.h $(PUBLISH_HEADERS) apply.c apply.h
 	mkdir -p build

@@ -57,7 +57,7 @@ int main(void)
 	q.control.p.seq[1]=1;
 	assert(REQUEST(q)==sizeof(struct rc_revision));
 	struct rc_l2_get get=d.expected, applied=get;
-	applied.control.p.kind=SIM_APPLIED;
+	applied.control.p.kind=RC_APPLIED;
 	assert(!REQUEST(applied));
 	assert(REQUEST(get)==sizeof(struct rc_l2_data)+512);
 	assert(!REQUEST(applied));
@@ -119,7 +119,7 @@ int main(void)
 	assert(!REQUEST(q));
 	assert(REQUEST(applied)==sizeof applied);
 	struct rc_l2_get confirm=applied;
-	confirm.control.p.kind=SIM_CONFIRM;
+	confirm.control.p.kind=RC_CONFIRM;
 	assert(!memcmp(&out.confirm,&confirm,sizeof confirm));
 	assert(!REQUEST(applied) && !REQUEST(get) && !delivery_arm(&d));
 	assert(d.trial.status==APPLY_CONFIRMING && !d.trial.confirmed.revision);
@@ -139,6 +139,42 @@ int main(void)
 	assert(!REQUEST(applied) && d.trial.status==APPLY_UNCERTAIN);
 	d.trial=(struct apply){0};
 	assert(!delivery_arm(&d));
+#elif defined(MANAGED_APPLY)
+	struct published file;
+	uint8_t bytes[9]={0,'R','C','1',1};
+	uint64_t revision=UINT64_C(0x8000000000000001);
+	size_t n=publication_pack(&file,mac,key,1,revision,(char *)q.machine,
+	                          (char *)q.build,bytes,sizeof bytes);
+	assert(n);
+	put(dir,PUBLISHED,&file,n);
+	d.l2=1;
+	assert(!delivery_arm_revision(&d,revision,false));
+	delivery_checkin(&d,(struct in_addr){0},NULL,0,UINT64_MAX);
+	assert(!delivery_arm_revision(&d,1,false));
+	assert(delivery_arm_revision(&d,revision,false));
+	assert(!REQUEST(q)); /* ordinary receipt cannot consume the arm */
+	q.control.p.kind=RC_DEPLOY_QUERY;
+	assert(REQUEST(q)==sizeof(struct rc_revision));
+	assert(!delivery_arm_revision(&d,revision,true));
+	struct rc_l2_get get=d.expected;
+	assert(REQUEST(get)==sizeof(struct rc_l2_data)+sizeof bytes);
+	struct rc_l2_get applied=get;
+	applied.control.p.kind=RC_APPLIED;
+	assert(REQUEST(applied)==sizeof applied && out.confirm.control.p.kind==RC_CONFIRM);
+	assert(!REQUEST(applied));
+	d.trial.deadline_ms=0; /* no settlement proof */
+	assert(!delivery_arm_revision(&d,revision,false));
+	assert(d.trial.status==APPLY_UNCERTAIN);
+	assert(delivery_arm_revision(&d,revision,true));
+	assert(!REQUEST(applied));
+	d.next_query=0;
+	q.control.p.seq[1]++;
+	assert(REQUEST(q)==sizeof(struct rc_revision));
+	get=d.expected;
+	assert(REQUEST(get)==sizeof(struct rc_l2_data)+sizeof bytes);
+	assert(!REQUEST(applied));
+	applied.control.p.seq[1]++;
+	assert(REQUEST(applied)==sizeof applied && d.trial.id==2);
 #else
 	const unsigned sizes[]={513,4096};
 	for (unsigned test=0;test<2;test++) {

@@ -12,8 +12,14 @@ controller fixture publishes revision 1 in memory. Only an explicit start
 allows job 6. The public fixture pins the three management settings in
 config.txt. Its 36-byte RC1 must match the compact image's factory RC1
 byte for byte. The netmask equals the schema default and is elided.
-The 52-byte trial must decode to exactly the same settings plus a new
-hostname. No arbitrary input or keyed changes are accepted.
+The 99-byte snapshot adds a hostname, VLAN 23, a port name, two PVIDs
+and a static LAG on ports 2–3. See [the shared fixture](apply_fixture.py).
+The simulator uses PHY 4, front port 1 on SWGT024 and 5 on KeepLink.
+
+Before the positive cases, submit correctly hashed identical, changed-MAC,
+missing-VLAN, inconsistent-LAG, password and binding snapshots directly to
+the serial receiver. Expect job 10, no flash work and all three OM copies
+unchanged. The host tests also cover a port-only change and a busy cfg job.
 
 For integration use an RX=sim checkout with jobs 6–11 implemented. Set
 `OVS` to the local simulator checkout. From the repository root run
@@ -38,8 +44,8 @@ can issue job 8.
 
 - Reboot during the trial must restore the original hostname and leave
   the mailbox idle. The controller marks the attempt uncertain.
-- Confirmation must report job 9 with the factory fixture's merged length.
-  Check the new name again after the rollback deadline.
+- Confirmation must report job 9 with the public snapshot length.
+  Check the new name and every changed field again after the rollback deadline.
 - Silence, wrong ID and wrong path must each yield job 10 after about
   60 seconds and restore the original name. Controller expiry starts at
   dispatch, so the later firmware rollback cannot change that outcome.

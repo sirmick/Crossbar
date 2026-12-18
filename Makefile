@@ -7,6 +7,10 @@ VERSION=0.1.0
 LAYOUT ?= standard
 ifeq ($(LAYOUT),compact)
 LAYOUT_DEFS = -DLAYOUT_COMPACT
+ifeq ($(RX),managed)
+SHARED_SCHEMA := 1
+LAYOUT_DEFS += -DOM_RESOURCE
+endif
 else ifneq ($(LAYOUT),standard)
 $(error LAYOUT must be standard or compact)
 endif
@@ -164,11 +168,11 @@ CC_FLAGS += -DOM_DBG=$(OM_DBG)
 ifneq ($(filter 1 sim,$(DIGEST)),)
 DIGEST_SUFFIX := -digest-$(DIGEST)
 endif
-ifneq ($(filter 1 sim routed l2 l2ram routedram,$(RX)),)
+ifneq ($(filter 1 sim routed l2 l2ram routedram dualram managed,$(RX)),)
 ifneq ($(DIGEST):$(OM_STRICT),1:1)
 $(error RX requires DIGEST=1 OM_STRICT=1)
 endif
-RX_SUFFIX := -rx$(if $(filter sim routed l2 l2ram routedram,$(RX)),-$(RX))
+RX_SUFFIX := -rx$(if $(filter sim routed l2 l2ram routedram dualram managed,$(RX)),-$(RX))
 endif
 ifneq ($(SAVE),)
 ifneq ($(SAVE),sim)
@@ -178,15 +182,17 @@ ifeq ($(RX),l2ram)
 SAVE_VERSION := -l2save
 else ifeq ($(RX),routedram)
 SAVE_VERSION := -rtsave
+else ifeq ($(RX),dualram)
+SAVE_VERSION := -dualsave
 else
-$(error SAVE=sim requires RX=l2ram or RX=routedram)
+$(error SAVE=sim requires RX=l2ram, routedram or dualram)
 endif
 RX_SUFFIX := $(RX_SUFFIX)-save
 CC_FLAGS += -DCONFIG_RX_SAVE_SIM
 endif
 PROBE_SUFFIX = $(DIGEST_SUFFIX)$(if $(filter 1,$(OM_STRICT)),-strict)$(RX_SUFFIX)
 ifndef BUILDDIR
-	BUILDDIR = output/$(MACHINE)$(if $(filter compact,$(LAYOUT)),-compact)$(if $(SCHEDTEST),-schedtest$(if $(ST_NEG),-$(ST_NEG))$(if $(ST_CRASH),-crash$(ST_CRASH)),$(if $(filter 0,$(OM_HELP)),-nohelp)$(if $(filter 0,$(OM_DBG)),-nodbg))$(PROBE_SUFFIX)
+	BUILDDIR = output/$(MACHINE)$(if $(filter compact,$(LAYOUT)),-compact)$(if $(SHARED_SCHEMA),-schema)$(if $(SCHEDTEST),-schedtest$(if $(ST_NEG),-$(ST_NEG))$(if $(ST_CRASH),-crash$(ST_CRASH)),$(if $(filter 0,$(OM_HELP)),-nohelp)$(if $(filter 0,$(OM_DBG)),-nodbg))$(PROBE_SUFFIX)
 endif
 
 CONFIG_STAMP := $(BUILDDIR)/.config
@@ -198,7 +204,7 @@ else
 	GIT_VERSION := $(GIT_VERSION)-dirty
 endif
 
-VERSION_EXTENSION = v$(VERSION)-$(GIT_VERSION)$(if $(filter routed,$(RX)),-routed$(if $(filter 0,$(OM_HELP)),-nh))$(or $(SAVE_VERSION),$(if $(filter l2 l2ram routedram,$(RX)),-$(RX)))
+VERSION_EXTENSION = v$(VERSION)-$(GIT_VERSION)$(if $(SHARED_SCHEMA),-s)$(if $(filter routed,$(RX)),-routed$(if $(filter 0,$(OM_HELP)),-nh))$(or $(SAVE_VERSION),$(if $(filter l2 l2ram routedram dualram managed,$(RX)),-$(RX)))
 FILENAME_EXTENSION = $(if $(SCHEDTEST),schedtest$(if $(ST_NEG),-$(ST_NEG))$(if $(ST_CRASH),-crash$(ST_CRASH))-)$(VERSION_EXTENSION)-$(MACHINE)$(if $(filter compact,$(LAYOUT)),-compact)$(PROBE_SUFFIX)
 
 # Path and file name of the final image. BUILDDIR still holds the intermediate
@@ -353,15 +359,26 @@ ifdef RX_SUFFIX
 SRCS += config_rx.c
 ifeq ($(RX),sim)
 CC_FLAGS += -DCONFIG_RX_SIM
-else ifneq ($(filter routed l2 l2ram routedram,$(RX)),)
+else ifneq ($(filter routed l2 l2ram routedram dualram managed,$(RX)),)
 ifneq ($(LAYOUT):$(OM_DBG),compact:0)
 $(error RX=$(RX) requires LAYOUT=compact OM_DBG=0)
 endif
-ifneq ($(filter l2ram routedram,$(RX)),)
+ifneq ($(filter l2ram routedram dualram managed,$(RX)),)
 ifneq ($(OM_HELP),0)
 $(error RX=$(RX) requires OM_HELP=0)
 endif
-CC_FLAGS += $(if $(filter l2ram,$(RX)),-DCONFIG_RX_L2,-DCONFIG_RX_ROUTED) -DCONFIG_RX_NETRAM -DCONFIG_RX_SIM
+CC_FLAGS += -DCONFIG_RX_NETRAM
+ifeq ($(RX),managed)
+CC_FLAGS += -DCONFIG_RX_MANAGED
+else
+CC_FLAGS += -DCONFIG_RX_SIM
+endif
+ifneq ($(RX),routedram)
+CC_FLAGS += -DCONFIG_RX_L2
+endif
+ifneq ($(RX),l2ram)
+CC_FLAGS += -DCONFIG_RX_ROUTED
+endif
 else ifeq ($(RX),l2)
 ifneq ($(OM_HELP),1)
 $(error RX=l2 requires OM_HELP=1)
@@ -371,7 +388,7 @@ else
 CC_FLAGS += -DCONFIG_RX_ROUTED
 endif
 CC_FLAGS += -DCONFIG_RX_NETWORK -DRX_MACHINE='"$(MACHINE)"'
-$(BUILDDIR)/agent.rel: $(VERSION_HEADER)
+$(BUILDDIR)/agent.rel $(BUILDDIR)/agent_m4.rel: $(VERSION_HEADER)
 endif
 endif
 ifdef DIGEST_SUFFIX
@@ -475,24 +492,33 @@ $(HTML_MIN_LIST): FORCE
 html/schema.js: $(wildcard schema/*.py) schema/registry.txt tools/om_gen.py
 	python3 tools/om_gen.py -s schema -x state_dbg.py --js $@
 
-$(HTML_MIN_STAMP): $(HTML) html/app.js html/schema.js $(HTML_MIN_LIST) tools/minify.py tools/rjsmin.py tools/filter_langs.py $(if $(wildcard $(HTML_MIN)),,FORCE)
+$(HTML_MIN_STAMP): $(HTML) html/app.js $(if $(SHARED_SCHEMA),$(OM_GEN)/gen.stamp html/schema-loader.js,html/schema.js) $(HTML_MIN_LIST) tools/minify.py tools/rjsmin.py tools/filter_langs.py $(if $(wildcard $(HTML_MIN)),,FORCE)
 	rm -rf $(HTML_MIN)
 	mkdir -p $(HTML_MIN) $(BUILDDIR)/_langs
 	@for f in $(HTML); do \
 		python3 tools/filter_langs.py "$(LANGS)" $$f $(BUILDDIR)/_langs/$$(basename $$f) && \
 		python3 tools/minify.py $(BUILDDIR)/_langs/$$(basename $$f) $(HTML_MIN)/$$(basename $$f) || exit 1; \
 	done
-	python3 tools/filter_langs.py "$(LANGS)" html/app.js $(BUILDDIR)/_langs/app.js && \
-		cat html/schema.js $(BUILDDIR)/_langs/app.js | python3 tools/rjsmin.py > $(HTML_MIN)/app.js || exit 1
+	python3 tools/filter_langs.py "$(LANGS)" html/app.js $(BUILDDIR)/_langs/app.js
+ifdef SHARED_SCHEMA
+	cp $(OM_GEN)/schema.bin $(HTML_MIN)/
+	cat $(OM_GEN)/schema-ui.js html/schema-loader.js > $(BUILDDIR)/_langs/bundle.js
+	echo 'startUI(function(SCHEMA){' >> $(BUILDDIR)/_langs/bundle.js
+	cat $(BUILDDIR)/_langs/app.js >> $(BUILDDIR)/_langs/bundle.js
+	echo '});' >> $(BUILDDIR)/_langs/bundle.js
+	python3 tools/rjsmin.py < $(BUILDDIR)/_langs/bundle.js > $(HTML_MIN)/app.js
+else
+	cat html/schema.js $(BUILDDIR)/_langs/app.js | python3 tools/rjsmin.py > $(HTML_MIN)/app.js || exit 1
+endif
 	@touch $@
 
 # html_data.c is generated in the source tree with the web UI's addresses, so
 # it must be regenerated whenever the layout changes, even across BUILDDIRs.
 LAYOUT_STAMP := .layout
 $(LAYOUT_STAMP): FORCE
-	@echo '$(HTML_LOCATION) $(IMAGESIZE)' | cmp -s - $@ 2>/dev/null || echo '$(HTML_LOCATION) $(IMAGESIZE)' > $@
+	@echo '$(HTML_LOCATION) $(IMAGESIZE) $(HTML_MIN)' | cmp -s - $@ 2>/dev/null || echo '$(HTML_LOCATION) $(IMAGESIZE) $(HTML_MIN)' > $@
 
-html_data.c html_data.h &: $(HTML_MIN_STAMP) $(LAYOUT_STAMP) | tools
+html_data.c html_data.h &: $(HTML_MIN_STAMP) $(LAYOUT_STAMP) tools/fileadder.c | tools
 	tools/$(BUILDDIR)/fileadder -a $(HTML_LOCATION) -s $(IMAGESIZE) -b BANK1 -z -d $(HTML_MIN) -p html_data
 
 $(VERSION_HEADER): FORCE
@@ -583,7 +609,7 @@ $(DEFAULT_CFG): $(CONFIG) $(CONFIG_STAMP) tools/rtlpg_client.py tools/om_gen.py 
 HELP_BLOB = $(if $(filter 1,$(OM_HELP)),$(OM_GEN)/help.bin)
 LAYOUT_ARGS = --html $(HTML_LOCATION) --default-config $(DEFAULT_CONFIG_LOCATION) --size $(IMAGESIZE) \
 	--default-cfg "$(DEFAULT_CFG)" --default-room $(DEFAULT_CONFIG_ROOM) \
-	$(if $(HELP_BLOB),--help-blob "$(HELP_BLOB)") --help-at $(HELP_LOCATION) --help-end $(HELP_END)
+	$(if $(SHARED_SCHEMA),--schema-blob "$(OM_GEN)/schema.bin") $(if $(HELP_BLOB),--help-blob "$(HELP_BLOB)") --help-at $(HELP_LOCATION) --help-end $(HELP_END)
 $(OUTPUT): $(BUILDDIR)/rtlplayground.img $(DEFAULT_CFG) $(if $(HELP_BLOB),$(OM_GEN)/gen.stamp) | tools
 	@mkdir -p "$(dir $@)"
 	if [ -e "$@" ]; then rm "$@"; fi
@@ -596,7 +622,7 @@ $(OUTPUT): $(BUILDDIR)/rtlplayground.img $(DEFAULT_CFG) $(if $(HELP_BLOB),$(OM_G
 	$(if $(HELP_BLOB),tools/$(BUILDDIR)/fileadder -a $(HELP_LOCATION) -s $(IMAGESIZE) -d "$(HELP_BLOB)" "$@")
 	$(if $(CONFIG_IN_IMAGE),tools/$(BUILDDIR)/fileadder -a $(CONFIG_LOCATION) -s $(IMAGESIZE) -d "$(DEFAULT_CFG)" "$@")
 	tools/$(BUILDDIR)/crc_calculator -u "$@"
-	python3 tools/check_layout.py --image "$@" $(LAYOUT_ARGS)
+	python3 tools/check_layout.py --image "$@" --html-defs html_data.h $(LAYOUT_ARGS)
 	if [ -z "$(SCHEDTEST)$(PROBE_SUFFIX)" ] && [ "$(OUTPUT)" = "$(BUILDDIR)/rtlplayground-$(FILENAME_EXTENSION).bin" ]; then \
 		ln -sf $(MACHINE)/rtlplayground-$(FILENAME_EXTENSION).bin "$(BUILDDIR)/../rtlplayground.bin"; \
 	fi

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 
+from apply_fixture import factory_offset
 from compile_test import KEEP, SWGT, SCHEMAS, rc
 
 START = 0x7f000
@@ -28,7 +29,9 @@ def exercise(image, ovs, directory, fixtures=None):
     from rtlsim_ctl import Sim
 
     profiles = {"": "", "-digest-1-strict-rx-l2ram-save": "-l2save",
-                "-digest-1-strict-rx-routedram-save": "-rtsave"}
+                "-digest-1-strict-rx-routedram-save": "-rtsave",
+                "-digest-1-strict-rx-dualram-save": "-dualsave",
+                "-digest-1-strict-rx-managed": "-managed"}
     targets = [(m, suffix) for m in (KEEP, SWGT) for tail, suffix in profiles.items()
                if image.name.endswith(f"-{m}-compact{tail}.bin")]
     app = image.read_bytes()
@@ -38,7 +41,7 @@ def exercise(image, ovs, directory, fixtures=None):
     version = image.name[len("rtlplayground-"):].split(f"-{machine}-compact")[0]
     check(version.endswith(suffix), "wrong version suffix")
     factory = rc.txt2bin(SCHEMAS[machine], FACTORY)
-    check(app[0x39000:0x39000 + len(factory)] == factory, "unexpected factory RC1")
+    check(app.startswith(factory, factory_offset(image)), "unexpected factory RC1")
     board = ovs / "boards" / (machine.lower() + ".json")
     states = re.findall(r"^\s*(S_\w+),", (image.parent / "sched/sched_gen.h").read_text(), re.M)
     flash = [i for i, name in enumerate(states) if name.startswith("S_FL_")]
@@ -46,7 +49,7 @@ def exercise(image, ovs, directory, fixtures=None):
     path = directory / "flash"
     blank = app.ljust(2**21 if machine == KEEP else 2**19, b"\xff")
     if fixtures is None:
-        check(not suffix, "first image must be the ordinary compact writer")
+        check(suffix in ("", "-managed"), "first image must allow local save")
         key = secrets.token_hex(16)
     else:
         writer, key, old, new, torn = fixtures
@@ -84,7 +87,9 @@ def exercise(image, ovs, directory, fixtures=None):
             check(f"\n{field} {value}\n" in reply, "unexpected " + field)
 
     def idle():
-        if suffix:
+        if suffix == "-managed":
+            check(sim.peek("deploy_job", 1) == bytes(1), "unrequested deployment")
+        elif suffix:
             check(sim.peek("sim_job", 1) == b"\0" and sim.peek("sim_result", 2) == bytes(2),
                   "unexpected managed job")
         base = sim.sym("sched_st_runs")[1]

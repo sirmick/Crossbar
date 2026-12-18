@@ -14,7 +14,8 @@ import struct
 import subprocess
 import time
 
-from l2_rx_test import arm, fixture
+from apply_fixture import check_fields
+from l2_rx_test import RESTART_CASES, arm, dispatch, fixture, save_and_reset, start_daemon
 from routed_rx_test import BOARDS, NAME, PHY, TFTP, Transfer, simulate, udp
 from routed_test import (ACK, CLIENT, HEARTBEAT, HERE, PORT, REGISTER, SERVER,
                          SPORT, WIRE, check, process, provision)
@@ -38,10 +39,14 @@ def wrong_sequence(frame):
     return bytes(packet)
 
 
-def exercise(sim, tap, d, enter, machine, image, *, bins, case, save):
+def exercise(sim, tap, d, enter, machine, image, *, bins, case, save, dense=False):
+    managed = image.name.endswith("-rx-managed.bin")
+    job_symbol = "deploy_job" if managed else "sim_job"
     sim.link(PHY, True)
     sim.nic_capture()
     pending = acknowledged = last_ack = None
+    revision = 42 if managed else 1
+    query = 12 if managed else QUERY
     requested = offered = applied = confirmed = dropped = False
     held = None
     dispatched = False
@@ -50,12 +55,15 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case, save):
     heartbeat_sent = None
 
     def job():
-        return sim.peek("sim_job", 1)[0]
+        return sim.peek(job_symbol, 1)[0]
 
     def live_name():
         return sim.peek("hostname", 24).split(b"\0", 1)[0]
 
+    restarted = False
+
     def control(frame, payload, outbound):
+        nonlocal daemon, restarted
         nonlocal pending, acknowledged, last_ack, dropped, held
         nonlocal requested, offered, applied, confirmed, heartbeat_sent, rejoined
         check(len(payload) >= WIRE.size and payload[:11] == mac + b"RTLC\x01",
@@ -81,30 +89,34 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case, save):
             acknowledged = request
             last_ack = sim.time()[1]
         else:
-            check(dispatched and outbound == (kind in (QUERY, APPLIED)),
+            check(dispatched and outbound == (kind in (query, APPLIED)),
                   "unsolicited or wrong direction")
             header = WIRE.pack(mac, b"RTLC", 1, kind, 1,
-                               key.encode() if kind == QUERY else bytes(32), bytes(6))
-            if kind == QUERY:
+                               key.encode() if kind == query else bytes(32), bytes(6))
+            if kind == query:
                 check(job() == 2 and not requested and payload == header + target + bytes(8),
                       "unexpected query")
                 requested = True
             elif kind == REVISION:
                 check(requested and not offered and payload == header + target +
-                      struct.pack("!QHH", 1, len(data), TFTP) + hashlib.sha256(data).digest(),
+                      struct.pack("!QHH", revision, len(data), TFTP) + hashlib.sha256(data).digest(),
                       "unexpected offer")
                 offered = True
             else:
                 transfer.complete()
                 check(kind in (APPLIED, CONFIRM) and outbound != applied and not confirmed
-                      and payload == header + struct.pack("!QB", 1, 0)
+                      and payload == header + struct.pack("!QB", revision, 0)
                       and live_name() == NAME.encode(), "unexpected APPLIED or CONFIRM")
+                if case in RESTART_CASES and outbound == (case == "restart-before"):
+                    check(not restarted, "duplicate restart")
+                    daemon = start_daemon(children, args, previous=daemon)
+                    restarted = True
                 if outbound:
                     applied = True
                 else:
                     no_flash()
                     confirmed = True
-                    if case == "lost":
+                    if case in ("lost", "restart-lost"):
                         return None
                     if case == "reconnect":
                         held = frame
@@ -129,8 +141,8 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case, save):
                 transfer.client_port = src
             elif outbound:
                 transfer.forward_ack(src, dst, payload)
-                if case == "queued-ack":
-                    # Single DATA block. Stop only the nsenter -F daemon before
+                if case == "queued-ack" and transfer.block == len(data) // 512 + 2:
+                    # Stop only the nsenter -F daemon before
                     # the relay writes the validated final ACK to the TAP.
                     transfer.complete()
                     resume.callback(daemon.send_signal, signal.SIGCONT)
@@ -168,6 +180,22 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case, save):
             if packet:
                 inject(packet)
 
+    def concurrent_reads():
+        # Strict validation owns OM. A CLI read must get a busy reply,
+        # while the static login page can still be served over the TAP.
+        sim.uart_write("get sys.hostname\r")
+        args = ["curl", "-q", "--noproxy", "*", "-fsS", "--max-time", "10",
+                "-o", "/dev/null", "-w", "%{http_code}", f"http://{CLIENT}/login.html"]
+        start = sim.time()[1]
+        with process(args, stdout=subprocess.PIPE) as web:
+            while web.poll() is None:
+                pump(5)
+                check(job() == 2 and sim.peek("om_phase", 1)[0] and sim.time()[1] - start < 2_000_000,
+                      "HTTP did not finish during validation")
+            check(web.returncode == 0 and web.stdout.read() == b"200", "HTTP read failed")
+        check("err: applying\n" in sim.uart_text(), "CLI command not refused while busy")
+        print("Concurrent CLI busy and HTTP 200 in us", sim.time()[1] - start, flush=True)
+
     def cli(line=""):
         if line:
             try:
@@ -189,7 +217,12 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case, save):
     mac = sim.peek("board_mac", 6)
     original = field("sys.hostname").encode()
     build = field("state.sys.version")
-    check(build.endswith("-rtsave" if save else "-routedram") and
+    suffix = "-rtsave" if save else "-routedram"
+    if managed:
+        suffix = "-managed"
+    if "-rx-dualram" in image.name:
+        suffix = "-dualsave" if save else "-dualram"
+    check(build.endswith(suffix) and
           original != NAME.encode() and job() == 0,
           "unexpected boot state")
     device = d / "registry" / mac.hex()
@@ -235,24 +268,24 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case, save):
 
     key = secrets.token_hex(16)
     provision(d, key.encode(), mac)
-    data = fixture(bins, device, machine, image, 52)
+    data = fixture(bins, device, machine, image, None, dense=dense)
     target = struct.pack("!32s32s", machine.encode(), build.encode())
     transfer = Transfer(data, None)
-    args = [*enter, bins / "rtlpgd-routed-ram", "ctrl0", mac.hex(":"), d / "registry",
+    args = [*enter, bins / ("rtlpgd-managed" if managed else "rtlpgd-routed-ram"), "ctrl0", mac.hex(":"), d / "registry",
             d / "run", SERVER, str(TFTP)]
-    with process(args, stdin=subprocess.PIPE, bufsize=0, stdout=subprocess.PIPE,
-                 stderr=subprocess.DEVNULL) as daemon, ExitStack() as resume:
-        check(select.select([daemon.stdout], [], [], 5)[0] and
-              daemon.stdout.readline().startswith(b"listening"), "daemon startup")
+    with ExitStack() as children, ExitStack() as resume:
+        daemon = start_daemon(children, args)
         cli("set controller.address " + SERVER)
         cli("set controller.passkey " + key)
         cli("apply")
+        if managed:
+            save_and_reset(sim, cli, field)
         online(1, REGISTER)
         baseline = settings()
         check(all(key.encode() in cfg and socket.inet_aton(SERVER) in cfg for cfg in baseline),
               "missing local binding in baseline")
         subprocess.run([bins / "rtlpg-publish", d / "registry", mac.hex(":"),
-                        machine, build, "1"], check=True, timeout=5)
+                        machine, build, str(revision)], check=True, timeout=5)
         online(2, HEARTBEAT)
         previous = last_ack
         acknowledged = None
@@ -260,27 +293,32 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case, save):
             while sim.time()[1] - previous < 25_000_000:
                 pump(100)
         check(job() == 0, "automatic receipt")
-        arm(daemon)
+        arm(daemon, 42 if managed else 1)
         pump(100)
         unchanged()
         check(job() == 0 and live_name() == original, "automatic dispatch")
         dispatched = True
         start = sim.time()[1]
-        sim.poke("sim_job", b"\x06")
+        dispatch(sim, managed)
+        reads_pending = dense
         while sim.time()[1] - start < 15_100_000 and job() != 7:
             pump(20)
             check(job() in (6, 2, 7), "trial rejected")
+            if reads_pending and sim.peek("om_phase", 1)[0]:
+                concurrent_reads()
+                reads_pending = False
+        check(not reads_pending, "missed strict validation")
         trial = sim.time()[1]
         check(job() == 7 and live_name() == NAME.encode(), "missing hostname trial")
         transfer.complete()
-        check(int.from_bytes(sim.peek("sim_result", 2), "little") == len(data) + 44,
+        check(int.from_bytes(sim.peek("deploy_result" if managed else "sim_result", 2), "little") == len(data) + 44,
               "missing static binding")
         changed = settings()
         name = NAME.encode()
-        check(all(cfg.count(name) == 1 and cfg.replace(name, bytes(len(name))) == old
-                  for cfg, old in zip(changed, baseline)), "unexpected OM changes")
+        check(changed == (sim.peek("om_stage", size),) * 2 and
+              sim.peek("cfg_roll", size) == baseline[0], "unexpected OM changes")
         no_flash()
-        success = case in ("confirm", "queued-ack")
+        success = case in ("confirm", "queued-ack", "restart-after")
         terminal = (12 if save else 9) if success else 10
         settled = released = None
         while sim.time()[1] - trial < 61_000_000:
@@ -310,7 +348,10 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case, save):
                 released = sim.time()[1] - trial
                 check(released < 60_000_000, "missed original confirmation window")
                 inject(held)
-        check(confirmed and settled is not None, "missing CONFIRM or settlement")
+        check(applied and confirmed == (case != "restart-before") and settled is not None,
+              "unexpected CONFIRM or settlement")
+        if case in RESTART_CASES:
+            check(restarted, "missed daemon restart")
         if case == "reconnect":
             check(released and 74_000_000 <= trial + settled - previous <= 82_000_000 and
                   int(field("state.controller.acks")) == 3, "wrong expiry or reconnect")
@@ -342,9 +383,15 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case, save):
               "wrong final state")
         print(machine, build, case, "job", terminal, "dispatch to trial us", trial - start,
               "trial us", settled)
+        peak = int(field("state.sched.pass_max_us"))
         print("stack left B", field("state.health.stack_headroom"),
-              "pass max us", field("state.sched.pass_max_us"),
-              "ctrl max us", field("state.sched.task.ctrl.max_us"))
+              "pass max us", peak, "ctrl max us", field("state.sched.task.ctrl.max_us"))
+        check(peak < 50_000, "scheduler pass reached 50 ms")
+        if managed:
+            check(("deploy saved" if success else "deploy aborted") in cli("deploy status"),
+                  "wrong serial outcome")
+        if success:
+            check_fields(field, dense)
         if terminal == 12:
             check(field("state.cfg.save") == "done" and
                   int(field("state.cfg.saved_bytes")) == len(data) + 44 and
@@ -371,6 +418,7 @@ def exercise(sim, tap, d, enter, machine, image, *, bins, case, save):
                   "offline boot changed settings or started another trial")
 
         restored()
+        check_fields(field, dense)
         check(field("state.cfg.format") == "ok" and field("state.cfg.load.skipped") == "0"
               and int(field("state.cfg.saved_bytes")) == len(data) + 44
               and field("state.cfg.apply") == "idle" and field("state.cfg.save") == "idle"
@@ -392,12 +440,17 @@ if __name__ == "__main__":
     parser.add_argument("--bin-dir", type=Path, default=HERE / "build")
     parser.add_argument("--ovs", type=Path, default=Path("/home/mick/src/ovs-rtlpg"))
     parser.add_argument("--ram-case", required=True,
-                        choices=("confirm", "queued-ack", "lost", "wrong-seq", "reconnect"))
+                        choices=("confirm", "queued-ack", "lost", "wrong-seq", "reconnect", *RESTART_CASES))
     parser.add_argument("--save", action="store_true", help="require SAVE=sim firmware")
+    parser.add_argument("--dense", action="store_true", help="apply 64 VLANs in exactly 2048 bytes")
     args = parser.parse_args()
     profile = "routedram-save" if args.save else "routedram"
+    if args.save and args.image.name.endswith("-rx-managed.bin"):
+        profile = "managed"
+    if "-rx-dualram" in args.image.name:
+        profile = "dualram-save" if args.save else "dualram"
     board = next((m for m in BOARDS if args.image.name.endswith(
         f"-{m}-compact-digest-1-strict-rx-{profile}.bin")), None)
     check(board and args.image.name.startswith("rtlplayground-v"), f"expected {profile} application")
     simulate(args.image, board, args.ovs,
-             partial(exercise, bins=args.bin_dir, case=args.ram_case, save=args.save))
+             partial(exercise, bins=args.bin_dir, case=args.ram_case, save=args.save, dense=args.dense))

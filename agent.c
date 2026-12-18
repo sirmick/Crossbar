@@ -241,25 +241,32 @@ static void packet(__xdata struct rc_packet *p)
 _Static_assert(sizeof(RX_MACHINE) <= RC_MACHINE_LEN && sizeof(VERSION_SW) <= RC_BUILD_LEN,
                "M3D target too long");
 
-/* Only rtlsim requests receipt (1) or a single network RAM trial (6). */
+#ifdef CONFIG_RX_MANAGED
+#define REQUEST_KIND RC_DEPLOY_QUERY
+__xdata uint8_t deploy_job;
+#else
+#define REQUEST_KIND RC_QUERY
+#define deploy_job sim_job
+#define deploy_result sim_result
 volatile __xdata uint8_t sim_job;
-__xdata uint16_t sim_result;
+#endif
+__xdata uint16_t deploy_result;
 static __xdata struct rc_query query;
 static __xdata struct cfg_rx_offer snapshot;
 static __xdata uint8_t phase, retries;
 /* 200 Hz modulo time. Both intervals are below the signed half range. */
-#ifndef CONFIG_RX_NETRAM
+#if !defined(CONFIG_RX_NETRAM) || defined(CONFIG_RX_MANAGED)
 static __xdata uint16_t attempt;
 #endif
 static __xdata uint16_t deadline, retry_at;
+enum { IDLE, QUERY, OFFER, GET, RRQ, FIRST, DATA, VALIDATE, DRAIN };
 #ifdef CONFIG_RX_L2
-enum { IDLE, OFFER, GET, DATA, VALIDATE, DRAIN };
 static __xdata uint8_t l2_peer[6];
 _Static_assert(14 + sizeof(struct rc_query) <= CTL_FRAME_MAX, "L2 query too large");
-#else
+#endif
+#ifdef CONFIG_RX_ROUTED
 __xdata struct uip_udp_conn * __xdata transfer;
 __xdata uint8_t rrq_sent;
-enum { IDLE, QUERY, OFFER, RRQ, FIRST, DATA, VALIDATE, DRAIN };
 static __xdata uint8_t ack_budget;
 static __xdata uint16_t listener;
 static __xdata uip_ipaddr_t local;
@@ -267,8 +274,7 @@ static __code const uint8_t rrq[] = "\0\1" TFTP_NAME "\0octet";
 #endif
 
 #ifdef CONFIG_RX_NETRAM
-enum { COMPARE_HOST = DRAIN + 1, APPLYING_HOST, WAIT_CONFIRM, FINISHED };
-enum { RAM_APPLIED = 10, RAM_CONFIRM = 11 };
+enum { CHECK_TARGET = DRAIN + 1, APPLYING_TARGET, WAIT_CONFIRM, FINISHED };
 static __xdata uint8_t outcome;
 __xdata uint8_t om_trial_lost;
 #endif
@@ -282,27 +288,34 @@ static uint8_t eligible(void)
 	if (om_trial_lost)
 		return 0;
 #endif
-	if (sim_job != 2 || !alive || changing() || !RUN.passkey[0] ||
+	if (deploy_job != 2 || !alive || changing() || !RUN.passkey[0] ||
+	    !receipt_ready() || (int16_t)(sched_ticks() - deadline) >= 0)
+		return 0;
 #ifdef CONFIG_RX_L2
-	    conn || RUN.address[0] || memcmp(l2_peer, RUN.peer, 6) ||
-#else
-	    !conn || !RUN.address[0] ||
-	    !(local[0] | local[1]) ||
+	if (snapshot.mode == CFG_RX_ETH) {
+		/* Explicit returns avoid an SDCC bit-addressable temporary. */
+		if (conn || RUN.address[0] || memcmp(l2_peer, RUN.peer, 6))
+			return 0;
+		return 1;
+	}
+#endif
+#ifdef CONFIG_RX_ROUTED
+	if (!conn || !RUN.address[0] || !(local[0] | local[1]) ||
 	    (dhcp_state.state != DHCP_OFF ? dhcp_state.conn->zero_src :
 	     cfg_run.mgmt.mode == E_MGMTMODE_DHCP) ||
-	    memcmp(local, uip_hostaddr, 4) ||
-#endif
-	    !receipt_ready() ||
-	    (int16_t)(sched_ticks() - deadline) >= 0)
+	    memcmp(local, uip_hostaddr, 4))
 		return 0;
 	return 1;
+#else
+	return 0;
+#endif
 }
 
 static void revision(__xdata struct rc_revision *r)
 {
 	/* Match the complete zero-padded echo including MAC, controller ID,
 	 * sequence, all-zero key and both target fields. Current revision = 0. */
-#ifdef CONFIG_RX_NETRAM
+#if defined(CONFIG_RX_NETRAM) && !defined(CONFIG_RX_MANAGED)
 	/* The query is sent once. Expect revision 1 on the fresh fixture. */
 	query.revision[7] = 1;
 	if (memcmp(r, &query, sizeof(query)))
@@ -313,14 +326,15 @@ static void revision(__xdata struct rc_revision *r)
 		return;
 #endif
 #ifdef CONFIG_RX_L2
-	if (r->port[0] || r->port[1])
+	if (snapshot.mode == CFG_RX_ETH && (r->port[0] || r->port[1]))
 		return;
-	snapshot.mode = CFG_RX_ETH;
-#else
-	listener = ((uint16_t)r->port[0] << 8) | r->port[1];
-	if (listener < 1024 || listener == RC_PORT || listener == RC_CLIENT_PORT)
-		return;
-	snapshot.mode = CFG_RX_TFTP;
+#endif
+#ifdef CONFIG_RX_ROUTED
+	if (snapshot.mode == CFG_RX_TFTP) {
+		listener = ((uint16_t)r->port[0] << 8) | r->port[1];
+		if (listener < 1024 || listener == RC_PORT || listener == RC_CLIENT_PORT)
+			return;
+	}
 #endif
 	snapshot.length = ((uint16_t)r->length[0] << 8) | r->length[1];
 	memcpy(snapshot.digest, r->digest, sizeof(snapshot.digest));
@@ -333,9 +347,13 @@ static void revision(__xdata struct rc_revision *r)
 	expected.block = 0;
 #endif
 #ifdef CONFIG_RX_L2
-	expected.control.p.kind = RC_L2_DATA;
-	phase = GET;
-#else
+	if (snapshot.mode == CFG_RX_ETH) {
+		expected.control.p.kind = RC_L2_DATA;
+		phase = GET;
+		return;
+	}
+#endif
+#ifdef CONFIG_RX_ROUTED
 	phase = RRQ;
 	retries = 2;
 	ack_budget = 45; /* nine blocks, each with up to four retransmits */
@@ -349,7 +367,7 @@ static void confirm_trial(__xdata uint8_t *payload)
 	    !memcmp(payload, &expected, sizeof(expected)) &&
 	    om_apply_st == E_CFGAPPLY_CONFIRM && !om_confirmed && alive &&
 #ifdef CONFIG_RX_L2
-	    !memcmp(l2_peer, RUN.peer, 6) &&
+	    (snapshot.mode != CFG_RX_ETH || !memcmp(l2_peer, RUN.peer, 6)) &&
 #endif
 	    (int16_t)(sched_ticks() - om_deadline) < 0) {
 		om_confirmed = 1;
@@ -369,7 +387,7 @@ static void l2_send(uint8_t kind)
 	memcpy(eth + 6, uip_ethaddr.addr, 6);
 	eth[12] = RC_TYPE >> 8;
 	eth[13] = (uint8_t)RC_TYPE;
-	if (kind == RC_QUERY) {
+	if (kind == REQUEST_KIND) {
 		memcpy(d, &query, sizeof(query));
 		memcpy(d->p.key, RUN.passkey, RC_KEY);
 		ctl_len = 14 + sizeof(query);
@@ -385,6 +403,8 @@ static void l2_receive(__xdata uint8_t *payload, uint16_t len)
 {
 	__xdata struct rc_l2_data *d = (__xdata struct rc_l2_data *)payload;
 #ifdef CONFIG_RX_NETRAM
+	if (snapshot.mode != CFG_RX_ETH)
+		return;
 	if (len == sizeof(expected))
 		confirm_trial(payload);
 #endif
@@ -405,22 +425,25 @@ static void l2_receive(__xdata uint8_t *payload, uint16_t len)
 		phase = expected.block * RC_L2_BLOCK >= snapshot.length ? VALIDATE : GET;
 	}
 }
-#else
+#endif
+#ifdef CONFIG_RX_ROUTED
 static void routed_udp(void)
 {
 	__xdata uint8_t *p = uip_appdata;
 	__xdata struct uip_udpip_hdr *h = (__xdata struct uip_udpip_hdr *)&uip_buf[UIP_LLH_LEN];
 #ifdef CONFIG_RX_NETRAM
+	if (snapshot.mode != CFG_RX_TFTP)
+		return;
 	/* The TFTP socket is closed before comparison. Only the pinned
 	 * M2 connection can reach the trial window. */
-	if (phase >= APPLYING_HOST) {
+	if (phase >= APPLYING_TARGET) {
 		if (memcmp(local, uip_hostaddr, 4))
 			return;
-		if (uip_poll() && phase == APPLYING_HOST && alive && !om_trial_lost &&
+		if (uip_poll() && phase == APPLYING_TARGET && alive && !om_trial_lost &&
 		    om_apply_st == E_CFGAPPLY_CONFIRM && (int16_t)(sched_ticks() - om_deadline) < 0) {
-			expected.control.p.kind = RAM_APPLIED;
+			expected.control.p.kind = RC_APPLIED;
 			memcpy(p, &expected, sizeof(expected));
-			expected.control.p.kind = RAM_CONFIRM;
+			expected.control.p.kind = RC_CONFIRM;
 			uip_udp_send(sizeof(expected));
 			phase = WAIT_CONFIRM;
 		} else if (uip_newdata() && uip_len == sizeof(expected))
@@ -435,7 +458,7 @@ static void routed_udp(void)
 		if (uip_udp_conn == conn && phase == QUERY) {
 			memcpy(p, &query, sizeof(query));
 			__xdata struct rc_packet *q = &((__xdata struct rc_query *)p)->control.p;
-			q->kind = RC_QUERY;
+			q->kind = REQUEST_KIND;
 			memcpy(q->key, RUN.passkey, RC_KEY);
 			uip_udp_send(sizeof(query));
 			phase = OFFER;
@@ -486,36 +509,42 @@ void receipt_tick(void) __banked
 	static __xdata uint16_t result;
 #ifdef CONFIG_RX_NETRAM
 	if (phase == FINISHED) {
-		sim_job = outcome;
+#ifdef CONFIG_RX_MANAGED
+		if (deploy_job != 6)
+			return;
+		phase = IDLE;
+#else
+		deploy_job = outcome;
 		return;
+#endif
 	}
 	/* Once started, OM owns undo and the absolute 60 s deadline. Never
 	 * use a mailbox value (including 8) to acknowledge this window. */
-	if (phase == APPLYING_HOST || phase == WAIT_CONFIRM) {
+	if (phase == APPLYING_TARGET || phase == WAIT_CONFIRM) {
 		if (om_trial != TRIAL_ACTIVE) {
 			if (om_apply_st == E_CFGAPPLY_DONE) {
-#ifdef CONFIG_RX_SAVE_SIM
-				sim_job = outcome = om_trial_save();
+#if defined(CONFIG_RX_SAVE_SIM) || defined(CONFIG_RX_MANAGED)
+				deploy_job = outcome = om_trial_save();
 				if (outcome == 7)
 					return;
 #else
-				sim_job = outcome = 9;
+				deploy_job = outcome = 9;
 #endif
 			} else {
-				sim_result = 0;
-				sim_job = outcome = om_trial == TRIAL_FAULT ? 11 : 10;
+				deploy_result = 0;
+				deploy_job = outcome = om_trial == TRIAL_FAULT ? 11 : 10;
 			}
 			if (om_trial == TRIAL_SETTLED)
 				om_trial = TRIAL_IDLE;
 			phase = FINISHED;
 		} else if (om_apply_st == E_CFGAPPLY_CONFIRM) {
-			sim_job = 7;
+			deploy_job = 7;
 #ifdef CONFIG_RX_L2
-			if (phase == APPLYING_HOST && !om_trial_lost && alive &&
+			if (snapshot.mode == CFG_RX_ETH && phase == APPLYING_TARGET && !om_trial_lost && alive &&
 			    (int16_t)(sched_ticks() - om_deadline) < 0) {
 				expected.block = 0;
-				expected.control.p.kind = RAM_CONFIRM;
-				l2_send(RAM_APPLIED);
+				expected.control.p.kind = RC_CONFIRM;
+				l2_send(RC_APPLIED);
 				phase = WAIT_CONFIRM;
 			}
 #endif
@@ -525,20 +554,35 @@ void receipt_tick(void) __banked
 #endif
 	if (!phase) {
 #ifdef CONFIG_RX_NETRAM
-		if (sim_job != 6)
+		if (deploy_job != 6)
 			return;
+#ifdef CONFIG_RX_MANAGED
+		if (!alive || attempt == 0xffff)
+			goto failed;
+#else
 		if (!om_trial_begin())
 			goto rejected;
+#endif
 #else
-		if (sim_job != 1)
+		if (deploy_job != 1)
 			return;
 #endif
-		sim_job = 2;
-		sim_result = 0;
+		deploy_job = 2;
+		deploy_result = 0;
 		deadline = sched_ticks() + 15u * 200;
+		/* Pin one transport from the binding before any packet is sent.
+		 * A missing routed socket must never fall back to Ethernet. */
+#if defined(CONFIG_RX_L2) && defined(CONFIG_RX_ROUTED)
+		snapshot.mode = RUN.address[0] ? CFG_RX_TFTP : CFG_RX_ETH;
+#elif defined(CONFIG_RX_L2)
+		snapshot.mode = CFG_RX_ETH;
+#else
+		snapshot.mode = CFG_RX_TFTP;
+#endif
 #ifdef CONFIG_RX_L2
 		memcpy(l2_peer, RUN.peer, 6);
-#else
+#endif
+#ifdef CONFIG_RX_ROUTED
 		uip_ipaddr_copy(local, uip_hostaddr);
 #endif
 		if (!eligible())
@@ -548,21 +592,23 @@ void receipt_tick(void) __banked
 		memcpyc(query.control.p.magic, (const __code uint8_t *)"RTLC", 4);
 		query.control.p.version = RC_VERSION;
 		query.control.p.kind = RC_REVISION;
-#ifdef CONFIG_RX_NETRAM
+#if defined(CONFIG_RX_NETRAM) && !defined(CONFIG_RX_MANAGED)
 		query.control.p.seq[1] = 1;
 #else
 		query.control.p.seq[0] = ++attempt >> 8;
 		query.control.p.seq[1] = attempt;
 #endif
-#ifdef CONFIG_RX_ROUTED
-		memcpy(query.control.p.reserved, RUN.peer, 6);
-#endif
 		memcpyc(query.machine, (const __code uint8_t *)RX_MACHINE, sizeof(RX_MACHINE));
 		memcpyc(query.build, (const __code uint8_t *)VERSION_SW, sizeof(VERSION_SW));
 #ifdef CONFIG_RX_L2
-		l2_send(RC_QUERY);
-		phase = OFFER;
-#else
+		if (snapshot.mode == CFG_RX_ETH) {
+			l2_send(REQUEST_KIND);
+			phase = OFFER;
+			return;
+		}
+#endif
+#ifdef CONFIG_RX_ROUTED
+		memcpy(query.control.p.reserved, RUN.peer, 6);
 		phase = QUERY;
 #endif
 		return;
@@ -570,60 +616,65 @@ void receipt_tick(void) __banked
 	if (phase == DRAIN || !eligible())
 		goto failed;
 #ifdef CONFIG_RX_NETRAM
-	if (phase == COMPARE_HOST) {
+	if (phase == CHECK_TARGET) {
 		switch (om_trial_step()) {
 		case TRIAL_REJECT:
 			goto failed;
 		case TRIAL_STARTED:
-			phase = APPLYING_HOST;
+			phase = APPLYING_TARGET;
 		}
 		return;
 	}
 #endif
 #ifdef CONFIG_RX_L2
-	if (phase == OFFER)
-		return;
-	if (phase == GET)
-		retries = 2;
-	else if (phase == DATA && (int16_t)(sched_ticks() - retry_at) >= 0) {
-		if (!retries)
-			goto failed;
-		retries--;
-		phase = GET;
+	if (snapshot.mode == CFG_RX_ETH) {
+		if (phase == OFFER)
+			return;
+		if (phase == GET)
+			retries = 2;
+		else if (phase == DATA && (int16_t)(sched_ticks() - retry_at) >= 0) {
+			if (!retries)
+				goto failed;
+			retries--;
+			phase = GET;
+		}
+		if (phase == GET) {
+			l2_send(RC_L2_GET);
+			retry_at = sched_ticks() + 200;
+			phase = DATA;
+		}
 	}
-	if (phase == GET) {
-		l2_send(RC_L2_GET);
-		retry_at = sched_ticks() + 200;
-		phase = DATA;
-	}
-#else
-	if (phase < RRQ)
-		return;
-	if (!transfer) {
-		transfer = uip_udp_new(&conn->ripaddr, 0);
-		if (!transfer)
-			goto failed;
-	}
-	if (phase == FIRST && retries && (int16_t)(sched_ticks() - retry_at) >= 0) {
-		retries--;
-		phase = RRQ;
+#endif
+#ifdef CONFIG_RX_ROUTED
+	if (snapshot.mode == CFG_RX_TFTP) {
+		if (phase < RRQ)
+			return;
+		if (!transfer) {
+			transfer = uip_udp_new(&conn->ripaddr, 0);
+			if (!transfer)
+				goto failed;
+		}
+		if (phase == FIRST && retries && (int16_t)(sched_ticks() - retry_at) >= 0) {
+			retries--;
+			phase = RRQ;
+		}
 	}
 #endif
 	result = cfg_rx_step();
 	if (!result)
 		goto failed;
 #ifdef CONFIG_RX_ROUTED
-	if ((int16_t)(sched_ticks() - retry_at) < 0)
+	if (snapshot.mode == CFG_RX_TFTP && (int16_t)(sched_ticks() - retry_at) < 0)
 		return;
 #endif
 	if (result == 1)
 		return;
 	if (phase != VALIDATE || !eligible())
 		goto failed;
-	sim_result = result;
+	deploy_result = result;
 	goto release;
 failed:
-	sim_result = 0;
+	deploy_result = 0;
 release:
 #ifdef CONFIG_RX_ROUTED
 	if (transfer) {
@@ -632,9 +683,9 @@ release:
 	}
 #endif
 #ifdef CONFIG_RX_NETRAM
-	if (sim_result) {
+	if (deploy_result) {
 		cfg_rx_cancel();
-		phase = COMPARE_HOST;
+		phase = CHECK_TARGET;
 		return;
 	}
 #endif
@@ -646,12 +697,14 @@ release:
 		return;
 #ifdef CONFIG_RX_NETRAM
 	om_trial = TRIAL_IDLE;
+#ifndef CONFIG_RX_MANAGED
 rejected:
+#endif
 	phase = FINISHED;
-	sim_job = outcome = 10;
+	deploy_job = outcome = 10;
 #else
 	phase = IDLE;
-	sim_job = sim_result ? 4 : 5;
+	deploy_job = deploy_result ? 4 : 5;
 #endif
 }
 #endif
@@ -712,7 +765,7 @@ void controller_tick(void) __banked
 		alive--;
 #ifdef CONFIG_RX_NETRAM
 		/* Latch the edge here, before a REGISTER ACK can restore alive.
-		 * The fixture permits just one attempt per boot. */
+		 * A new operator request clears the latch. */
 		if (!alive && om_trial == TRIAL_ACTIVE) {
 			om_trial_lost = 1;
 			if (om_apply_st == E_CFGAPPLY_CONFIRM) {

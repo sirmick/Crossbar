@@ -99,8 +99,10 @@ STEP(con, edit)
 	cmd_edit();
 	if (con_line_ready)
 		task_wake(T_CLI);
-	if (con_tab == OM_TAB_MORE)	/* a Tab's walk: its next step, the next pass */
+#ifdef OM_RESOURCE
+	if (con_tab == OM_TAB_MORE)
 		return S_CON_EDIT;
+#endif
 	return STEP_WAIT(S_CON_EDIT, HW_CON_RX, SCHED_FOREVER);
 }
 

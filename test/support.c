@@ -3,7 +3,7 @@
  *
  * Everything the firmware expects the platform/other-TUs to provide, but which
  * has no business touching real hardware in a unit test, lives here: the serial
- * ring, the command/history buffers, the character-output sink, and stubs for
+ * ring, the command buffers, the character-output sink, and stubs for
  * the print helpers. The buffers are sized EXACTLY as on target so that
  * AddressSanitizer redzones catch the same off-by-one overflows the 8051 hits.
  */
@@ -16,7 +16,7 @@
  * the firmware's own sleep() declaration in rtl837x_common.h. */
 extern unsigned int alarm(unsigned int);
 extern void _exit(int);
-#include "rtl837x_common.h"     /* CMD_BUF_SIZE, CMD_HISTORY_SIZE, decls */
+#include "rtl837x_common.h"     /* CMD_BUF_SIZE, decls */
 #include "con_ring.h"           /* the console RX ring the editor reads */
 #include "om.h"                 /* OM_TXT: om.c's capture */
 #include <test/support.h>
@@ -29,8 +29,6 @@ __xdata uint8_t          con_rx_tail;
 uint8_t                  cmd_buffer[CMD_BUF_SIZE];   /* ASan-instrumented: OOB caught */
 uint8_t                  err_status;
 uint8_t                  cli_job;        /* cmd_parser.c: a dump as the cli's job (E1) */
-uint8_t                  cmd_history[CMD_HISTORY_SIZE];
-uint8_t                  cmd_history_ptr;	/* 8 bits: CMD_HISTORY_SIZE is 256 */
 __xdata uint16_t         session_timeout = 200;   /* httpd global */
 
 
@@ -56,9 +54,6 @@ static void out_putc(char c) {
     if (out_len < sizeof(out_buf) - 1) { out_buf[out_len++] = c; out_buf[out_len] = 0; }
 }
 
-/* om.c's, which the editor calls: weak, for the tests that don't link om.c */
-__attribute__((weak)) void om_prompt(void) {}
-__attribute__((weak)) uint8_t om_tab(uint8_t list) { (void)list; return 1; }
 
 /* --- mocked print helpers (signatures match rtl837x_common.h post-shim) ---- */
 void write_char_no_syslog(char c)  { out_putc(c); }
@@ -91,8 +86,6 @@ void env_reset(void) {
     con_rx_head = 0;
     t_memset(con_rx_buf, 0, sizeof(con_rx_buf));
     t_memset(cmd_buffer, 0, sizeof(cmd_buffer));
-    t_memset(cmd_history, 0, sizeof(cmd_history));
-    cmd_history_ptr = 0;
     err_status = 0;
     out_reset();
     cmd_editor_init();          /* sets con_rx_tail = con_rx_head, clears cursor/len */

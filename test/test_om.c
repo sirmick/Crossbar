@@ -19,7 +19,6 @@
 #include "cmd_parser.h"
 #include "om_gen.h"
 #include "om_strict.h"
-#include "cmd_editor.h"
 
 /* ---- the environment om.c links against ---------------------------------- */
 
@@ -2463,72 +2462,6 @@ static void services(void)
 	om_init();
 }
 
-/* ---- Tab completion (om_tab()), through the editor ------------------------ */
-
-/* keys typed into the editor, Tabs among them: the line they leave, and
- * (out) what the output ends with (support.c's prompt is "> ") */
-static void tab(const char *keys, const char *line, const char *out)
-{
-	char msg[200];
-	size_t n, m;
-	env_reset();
-	feed(keys);
-	while (con_tab == OM_TAB_MORE)		/* the con task's next passes */
-		cmd_edit();
-	con_line[cmd_line_len] = 0;
-	snprintf(msg, sizeof msg, "tab \"%s\": \"%s\"", keys, line);
-	CHECK(!t_strcmp((char *)con_line, line), msg);
-	if (t_strcmp((char *)con_line, line))
-		printf("        got:  \"%s\"\n", con_line);
-	if (!out)
-		return;
-	n = t_strlen(out_buf);
-	m = t_strlen(out);
-	snprintf(msg, sizeof msg, "tab \"%s\": prints \"%s\"", keys, out);
-	CHECK(n >= m && !t_strcmp(out_buf + n - m, out), msg);
-	if (n < m || t_strcmp(out_buf + n - m, out))
-		printf("        got:  \"%s\"\n", out_buf);
-}
-
-static void completion(void)
-{
-	printf("tab completion\n");
-	om_init();
-	tab("g\t", "get ", "get ");
-	tab("s\t", "s", "s\a");
-	tab("s\t\t", "s", "\a\n set  save > s");
-	tab("get tsy\t", "get tsys.", "get tsys.");
-	tab("get tsys.h\t", "get tsys.h", "\a");		/* hash, hostname */
-	tab("get tsys.ho\t", "get tsys.hostname ", "get tsys.hostname ");
-	tab("get ts\t", "get ts", "\a");
-	tab("get ts\t\t", "get ts", "\n tsys. tstp. tstp.> get ts");	/* tstp, tstp.port: no dedup */
-	tab("get state.tsy\t", "get state.tsys.", NULL);
-	tab("get tlag.\t\t", "get tlag.", "\n 1. 2. 3. 4.> get tlag.");
-	tab("get tlag.3.\t", "get tlag.3.m", NULL);	/* the common part */
-	tab("get tlag.3.\t\t\t", "get tlag.3.m", "\n mode  members > get tlag.3.m");
-	tab("get tstp.port.\t\t", "get tstp.port.", "\n 1. 2. 3. 4. 5. 6. 7. 8. 9.> get tstp.port.");
-	tab("get port.2.storm.u\t\t", "get port.2.storm.u", "\n ucast. umcast.> get port.2.storm.u");
-	tab("get port.2.storm.b\t", "get port.2.storm.bcast.", NULL);
-	tab("get port.2.storm.bcast.\t\t", "get port.2.storm.bcast.", "\n rate  unit > get port.2.storm.bcast.");
-	tab("set tsys.led p\t", "set tsys.led p", "\a");	/* a value: not completed (P3D's cut) */
-	tab("set tsys.led \t\t", "set tsys.led ", "\a\n> set tsys.led ");
-	tab("load d\t", "load default ", NULL);
-	tab("do tsys.\t", "do tsys.rnd ", NULL);
-	tab("get tsys.r\t", "get tsys.r", "\a");		/* an action: only after do */
-	tab("apply \t", "apply ", "\a");
-	tab("get tsys.hostname\033[D\t", "get tsys.hostname", "\a");	/* not at the end */
-	tab("get tvlan.\t", "get tvlan.1.", NULL);	/* the keys there are: one */
-	expect("set tvlan.300.members 1", "ok\n");
-	tab("get tvlan.\t\t", "get tvlan.", "\n 1. 300.> get tvlan.");
-	tab("get tvlan.3\t", "get tvlan.300.", NULL);
-	expect("discard", "ok\n");
-	cli_job = CLI_JOB_OM;			/* a get streams: the engine is in use */
-	tab("get tsy\t", "get tsy", "\a");
-	cli_job = 0;
-	tab("get tsy\t", "get tsys.", NULL);
-	expect("get tsys.led", "tsys.led off\nok\n");	/* the commands after it */
-}
-
 /* igmp, lldp, loop, mirror (P4-5): defaults, one apply each */
 static void l2svc(void)
 {
@@ -2715,7 +2648,7 @@ static void help(void)
 	printf("help\n");
 	static const char usage[] =
 		"get [-c|-s|-d] PATH...\nset PATH VALUE\ndel PATH\ndiff\napply [N]\nconfirm\ndiscard\n"
-		"do ACTION\nsave\nload saved|default\nhelp [-a|PATH]\nTab completes\nok\n";
+		"do ACTION\nsave\nload saved|default\nhelp [-a|PATH]\nok\n";
 	expect("help", usage);
 	expect("h", usage);
 	expect("?", usage);
@@ -2824,11 +2757,6 @@ static void help(void)
 	CHECK(strstr(o, "\nport.*\n") && strstr(o, "\nport.*.storm.*\n"), "get: the objects with '*' after help");
 	expect("set port.1.speed fast", "err port.1.speed: auto 10m 100m 1g 2g5 5g 10g\n");
 	expect("get tsys.password", "tsys.password *\nok\n");
-	/* Tab after help: paths, actions too; h is help's */
-	tab("help po\t", "help port.", NULL);
-	tab("help tsys.r\t", "help tsys.rnd ", NULL);
-	tab("h\t", "help ", NULL);
-	tab("? tsys.h\t", "? tsys.h", NULL);
 }
 #else
 static void help(void)
@@ -2837,7 +2765,6 @@ static void help(void)
 	expect("help", "err help: not in this build\n");
 	expect("? port", "err help: not in this build\n");
 	expect("help -a", "err help: not in this build\n");
-	tab("h\t", "help ", NULL);
 }
 #endif
 
@@ -3516,8 +3443,7 @@ static void udp_cases(void)
 	expect("apply", "ok\n");
 	expect("set controller.address 10.0.0.8", "ok\n");
 	CHECK(strstr(run("apply"),"err "), "static endpoint requires a key");
-	CHECK(!strcmp(run("set controller.passkey 0123456789abcdef0123456789abcdef"), "ok\n") &&
-	      !cmd_words_len, "secret set omitted from console history");
+	CHECK(!strcmp(run("set controller.passkey 0123456789abcdef0123456789abcdef"), "ok\n"), "stage static binding key");
 	expect("apply", "ok\n");
 	CHECK(!strstr(run("get -d"),"controller."), "static binding excluded from exports");
 	for (int i = 0; i < 3; i++) controller_tick();
@@ -3564,6 +3490,35 @@ static void udp_cases(void)
 	saved_dhcp_boot();
 }
 
+#ifdef CONFIG_RX_MANAGED
+/* The OM harness has no receiver. Observe the handoff to the network task. */
+uint8_t deploy_job, om_trial_lost;
+
+static void managed_cases(void)
+{
+	om_init();
+	expect("deploy status", "deploy idle\nok\n");
+	expect("deploy", "err deploy: check binding and save edits\n");
+	cfg_cand.controller.passkey[0] = cfg_run.controller.passkey[0] = 'a';
+	cmd_capture = 1;
+	run("deploy");
+	cmd_capture = 0;
+	CHECK(!deploy_job && !om_trial, "web capture cannot request deployment");
+	run("deploy.extra");
+	run("deploy status extra");
+	CHECK(!deploy_job && !om_trial, "require exact operator command");
+	expect("set sys.hostname local", "ok\n");
+	expect("deploy", "err deploy: check binding and save edits\n");
+	expect("discard", "ok\n");
+	om_trial_lost = 1;
+	expect("deploy", "ok\n");
+	CHECK(deploy_job == 6 && om_trial == TRIAL_ACTIVE && !om_trial_lost,
+	      "serial dispatch owns OM and clears prior loss");
+	expect("deploy", "err: applying\n");
+	expect("save", "err: applying\n");
+}
+#endif
+
 #ifdef CONFIG_RX_SIM
 /* Start at the strict decoder's handoff. The simulator covers the mailbox. */
 static int start_trial(void)
@@ -3589,12 +3544,39 @@ static void trial_cases(void)
 	cfg_cand = cfg_roll = before = cfg_run;
 	CHECK(om_trial_begin() && !om_trial_begin(), "exclusive owner");
 	om_stage = before;
-	strcpy(om_stage.sys.hostname, "trial");
-	om_stage.mgmt.vlan++;
-	CHECK(!start_trial() && !job_on, "reject non-hostname changes");
+	CHECK(!start_trial() && !job_on, "reject identical snapshot");
+	om_trial = TRIAL_IDLE;
+	om_stage.web.password[0] ^= 1;
+	CHECK(om_trial_begin() && !start_trial(), "reject changed password");
+	om_trial = TRIAL_IDLE;
+	om_stage = before;
+	om_stage.controller.passkey[0] ^= 1;
+	CHECK(om_trial_begin() && !start_trial(), "reject changed binding");
+	om_trial = TRIAL_IDLE;
+	om_stage = before;
+	om_stage.sys.mac[0] ^= 2;
+	CHECK(om_trial_begin() && !start_trial(), "reject device identity change");
+	om_trial = TRIAL_IDLE;
+	om_stage = before;
+	strcpy(om_stage.port[0].name, "uplink");
+	job_on = 1;
+	CHECK(om_trial_begin() && !start_trial() && !memcmp(&before, &cfg_cand, sizeof before) &&
+	      !memcmp(&before, &cfg_run, sizeof before), "busy job leaves both copies intact");
+	job_on = 0;
+	om_trial = TRIAL_IDLE;
+	CHECK(om_trial_begin() && start_trial(), "port-only change without hostname");
+	CHECK(!memcmp(&before, &cfg_cand, sizeof before), "copy deferred to job");
+	job_run();
+	CHECK(!memcmp(&om_stage, &cfg_run, sizeof before) &&
+	      !memcmp(&om_stage, &cfg_cand, sizeof before) &&
+	      !memcmp(&before, &cfg_roll, sizeof before), "whole snapshot in trial, rollback intact");
+	seconds(60);
+	CHECK(om_trial == TRIAL_SETTLED && om_apply_st == E_CFGAPPLY_ROLLED_BACK &&
+	      !memcmp(&before, &cfg_run, sizeof before) && !memcmp(&before, &cfg_cand, sizeof before),
+	      "port-only timeout restores running and candidate");
 	om_trial = TRIAL_IDLE;
 	CHECK(om_trial_begin(), "acquire for failure test");
-	om_stage.mgmt.vlan--;
+	strcpy(om_stage.sys.hostname, "trial");
 	fail_sys_state = E_CFGAPPLY_RUNNING;
 	CHECK(start_trial(), "start failing apply");
 	job_run();
@@ -3638,7 +3620,6 @@ int main(int argc, char **argv)
 	cases();
 	kinds();
 	services();
-	completion();
 	l2svc();
 	vlans();
 	lags();
@@ -3654,6 +3635,9 @@ int main(int argc, char **argv)
 	dhcp_renewal_cases();
 	udp_cases();
 	ownership_cases();
+#ifdef CONFIG_RX_MANAGED
+	managed_cases();
+#endif
 #ifdef CONFIG_RX_SIM
 	trial_cases();
 #endif

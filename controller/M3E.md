@@ -26,6 +26,11 @@ Preserve the local binding and credentials during the merge. The
 supersedes the M3ED study as a deployment requirement. No new journal,
 flag, scratch allocation or startup format.
 
+The interruption gate is recovery without a working controller. The
+switch must boot and allow local management or a factory reset. A partial
+change is acceptable if the operator can recover. No atomic transition
+or persistent controller log is required for this gate.
+
 A successful save must pass readback and survive an offline reboot.
 An interruption may lose the configuration, credentials and enrollment.
 Blank or invalid startup must boot the embedded defaults with local
@@ -36,6 +41,38 @@ recovery from damage to any of those regions.
 
 M3EU uses emulated NOR only. The normal images and RAM-only profiles
 retain their behavior. No physical writes or deployment. Elder stays on M1.
+
+## Combined transport simulation
+
+Use `RX=dualram` for one compact application per board. At explicit
+Apply, the switch selects native Ethernet for an L2 binding or UDP/TFTP
+for a binding with a controller address. It retains that selection in the
+existing offer through confirmation. A missing socket or expired peer
+cannot trigger fallback. Both paths share the receiver, OM job, deadline
+and optional save. The Linux test daemons still exercise separate paths.
+
+With `SAVE=sim` the version ends in `-dualsave`. Omit `SAVE` for volatile
+trials (`-dualram`) and omit `--save` from both harness commands. Use the
+[Ethernet](l2_rx_test.md) and [routed](routed-tests.md) prerequisites.
+Build sequentially because the generated version and web files are shared.
+
+```bash
+set -e
+make -j4 -C controller all build/rtlpgd-ram build/rtlpgd-routed-ram
+for m in KEEPLINK_KP_9000_9XHPML_V1_2 SWGT024_V2_0_UNMANAGED; do
+    flags=(MACHINE="$m" LAYOUT=compact OM_DBG=0 OM_HELP=0 DIGEST=1 OM_STRICT=1 RX=dualram SAVE=sim)
+    make -j4 "${flags[@]}"
+    image=$(make -s "${flags[@]}" --eval='print-app: ; @echo $(BUILDDIR)/rtlplayground-$(FILENAME_EXTENSION).bin' print-app)
+    python3 -B tools/resource_gate.py "$(dirname "$image")" --baseline doc/sched/baseline/gate-8x.json
+    make "${flags[@]}" check-banks
+    for scenario in confirm lost wrong-seq reconnect; do
+        sudo -n unshare --net python3 -B controller/l2_rx_test.py "$image" --save --ram-case "$scenario"
+    done
+    for scenario in confirm queued-ack lost wrong-seq reconnect; do
+        sudo -n unshare --net python3 -B controller/routed_ram_test.py "$image" --save --ram-case "$scenario"
+    done
+done
+```
 
 ## Budget
 

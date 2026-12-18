@@ -232,7 +232,10 @@ establishes what the switch sent. The harness does not inspect the
 daemon's internal completion state. The length check does not read
 or emit private binding bytes.
 
-## M3EY static UDP hostname trial
+## M3EY static UDP snapshot trial
+
+For both transports in one switch image, use the
+[combined simulation commands](M3E.md#combined-transport-simulation).
 
 Run one case per fresh namespace. Use a trusted native build and the
 compact **application** with its adjacent rtlplayground.map and
@@ -258,9 +261,10 @@ done
 After static registration the harness publishes revision 1, waits for
 an acknowledged heartbeat, sends `apply 1` to the test daemon on stdin
 and waits for `armed 1`. Only then does it write job 6 once. The TAP
-relay verifies one query, offer, TFTP read of 52 public bytes and ACK.
-The 96-byte merge includes the local static binding. Both running and
-candidate must match the enrolled baseline except for the hostname.
+relay verifies one query, offer, TFTP read of 99 public bytes and ACK.
+The 143-byte merge includes the local static binding. Both running and
+candidate must match the [validated snapshot](sim_apply.md) and rollback
+must match the original enrolled settings.
 The relay checks the exact 61-byte APPLIED and CONFIRM bodies on the M2
 UDP endpoints, including sequence 1, revision 1, block 0 and zero key
 and reserved fields.
@@ -342,13 +346,13 @@ for m in KEEPLINK_KP_9000_9XHPML_V1_2 SWGT024_V2_0_UNMANAGED; do
 done
 ```
 
-The harness enrolls the static binding in RAM and requests one hostname
+The harness enrolls the static binding in RAM and requests one snapshot
 change. It checks for zero flash steps before delivering CONFIRM. For
 **confirm** and **queued-ack**, it samples job 7 every simulated millisecond
 after delivery until job 12. At that point exactly one erase and one
 completion must have run, with programming and verification steps and no
 active flash job. After a fresh heartbeat beyond the rollback window,
-require exactly one erase and completion, a verified 96-byte save and clean OM state.
+require exactly one erase and completion, a verified 143-byte save and clean OM state.
 Job 9 cannot satisfy this check. **Lost**, **wrong-seq** and **reconnect**
 must restore both enrolled OM copies with job 10 and zero flash steps.
 

@@ -1,6 +1,7 @@
 # One operator action, one deployment
 
-This is a simulation contract. No change to the public M1, M2 or M3D wire
+For the operator-controlled profile see [managed Apply](managed.md).
+The following describes the original simulation contract. No change to the public M1, M2 or M3D wire
 formats is implied. A publication is inert until the operator explicitly
 chooses Apply for an online, locally opted-in switch.
 
@@ -8,7 +9,8 @@ chooses Apply for an online, locally opted-in switch.
    Keep the current desired snapshot, the last confirmed snapshot and one
    current outcome. Reject conflicting requests. Use a bounded live attempt
    identifier for response correlation. An interrupted controller process
-   cannot resume an attempt. Preserve uncertainty across restart.
+   cannot resume an attempt. Treat missing evidence as an unknown outcome
+   after restart. A durable attempt record is optional.
 2. Transfer at most 4096 bytes via native L2 blocks or standard TFTP over IP.
    Check the offered machine, compatible build and profile, exact length,
    SHA-256 and RC1. Reject noncanonical or protected records. Preflight the
@@ -55,7 +57,25 @@ SHA-256 and strict RC1 in RAM. No activation, boot writes or deployment.
 No IP addresses required for transport. This is an isolated lab experiment
 with plaintext enrollment and no protection against impersonation.
 
-## M3EX • One hostname trial over the virtual Ethernet bridge
+## Full snapshot trials
+
+Strict RC1 validation constructs a complete configuration from schema
+defaults and public records. Omitted public fields revert to defaults.
+The switch restores the local controller binding and web password, checks
+the merged size and rejects an identical configuration. Trials preserve
+the switch MAC. Both network profiles also pin the management VLAN.
+Routed trials pin the IP mode and configured address because confirmation
+must arrive on the original endpoint. Moving that endpoint needs a separate
+confirmation design. Ethernet confirmation alone cannot prove IP access.
+
+The receiver compares at most one 512-byte chunk per tick until it finds
+a change. It claims the existing cfg job before queuing stage to candidate,
+running to rollback and candidate to running. A rejection or cancellation
+before the claim leaves all three copies intact. The job drains these
+copies in chunks before it walks the changed instances. No new config
+buffer, journal or transport message is required.
+
+## M3EX • One trial over the virtual Ethernet bridge
 
 Simulation only. Keep existing binaries and receipt profiles unchanged.
 One fresh daemon and switch instance per case. Use the M3EL metadata and
@@ -69,9 +89,8 @@ attempt needs a new fixture. No automatic trigger or retry across reboot.
 
 Build RX=l2ram with DIGEST=1 OM_STRICT=1 OM_DBG=0 OM_HELP=0 LAYOUT=compact.
 Use version suffix -l2ram and application filename suffix -rx-l2ram.bin.
-The hostname-only guard must compare the validated merge against running,
-including the unchanged synthetic M1 binding. A newly applied binding is
-unsaved in this fixture. Establish eligibility without weakening rejection
+Verify the merged snapshot retains the synthetic M1 binding.
+A newly applied binding is unsaved in this fixture. Establish eligibility without weakening rejection
 of unrelated edits. Keep all trials volatile and block local confirmation.
 Use job 2 for busy, 7 for the confirmation window, 9 for confirmed RAM,
 10 for rejection or rollback and 11 for failed undo. Never consume job 8

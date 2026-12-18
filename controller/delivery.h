@@ -3,10 +3,15 @@
 #include "publication.h"
 #include "../shared/l2_config.h"
 
-#if defined(SIM_L2_RAM) || defined(SIM_ROUTED_RAM)
-#define SIM_RAM
+#if defined(SIM_L2_RAM) || defined(MANAGED_APPLY)
+#define WITH_L2_APPLY
+#endif
+#if defined(SIM_ROUTED_RAM) || defined(MANAGED_APPLY)
+#define WITH_ROUTED_APPLY
+#endif
+#if defined(WITH_L2_APPLY) || defined(WITH_ROUTED_APPLY)
+#define WITH_APPLY
 #include "apply.h"
-enum { SIM_APPLIED=10, SIM_CONFIRM=11 };
 #endif
 
 /* Single enrolled peer. L2 and a nonzero TFTP port are mutually exclusive. */
@@ -22,9 +27,9 @@ struct delivery {
 	uint64_t expires, next_query, deadline;
 	struct publication snapshot;
 	struct tftp *service;
-#ifdef SIM_RAM
+#ifdef WITH_APPLY
 	struct apply trial;
-#ifdef SIM_ROUTED_RAM
+#ifdef WITH_ROUTED_APPLY
 	bool transferred;
 #endif
 #endif
@@ -37,16 +42,20 @@ struct l2_block {
 union l2_reply {
 	struct rc_revision revision;
 	struct l2_block data;
-#ifdef SIM_L2_RAM
+#ifdef WITH_L2_APPLY
 	struct rc_l2_get confirm;
 #endif
 };
-#ifdef SIM_RAM
-#ifdef SIM_ROUTED_RAM
+#ifdef WITH_APPLY
+#ifdef WITH_ROUTED_APPLY
 void delivery_applied(struct delivery *d, int udp, const struct sockaddr_in *source,
                       const void *payload, bool transfer_ready);
 #endif
+#ifdef MANAGED_APPLY
+bool delivery_arm_revision(struct delivery *d, uint64_t revision, bool inspected);
+#else
 bool delivery_arm(struct delivery *d);
+#endif
 bool delivery_m1_reply(struct delivery *d, const struct rc_packet *p, bool throttled);
 void delivery_send_failed(struct delivery *d);
 #endif

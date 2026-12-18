@@ -259,8 +259,6 @@ void set_sys_led_state(uint8_t state) { (void)state; }
 void cmd_parser(void) { }
 void execute_config(void) { }
 void exec_begin(uint8_t *p) { (void)p; }
-static int history_clears;
-void clear_command_history(void) { history_clears++; }
 static unsigned exec_calls;
 void execute_commands(uint8_t *p) { (void)p; exec_calls++; }
 static unsigned udp_calls;
@@ -2419,7 +2417,6 @@ static void scenario_side_effect_gets(void)
 	char req[256];
 
 	reset_calls = 0;
-	history_clears = 0;
 	for (int i = 0; i < 3; i++) {
 		int n = sprintf(req, "GET %s HTTP/1.1\r\nHost: sw\r\nCookie: session=0123456789ab\r\n\r\n", gets[i]);
 
@@ -2429,11 +2426,11 @@ static void scenario_side_effect_gets(void)
 		drain(MSS_FULL);
 		CHECK(stream_contains("404 Not found"), gets[i]);
 	}
-	CHECK(!reset_calls && !history_clears, "GET: none of them changes anything");
+	CHECK(!reset_calls, "GET: none of them changes anything");
 
 	cli_post("/cmd_log_clear", "");
 	drain(MSS_FULL);
-	CHECK(!history_clears && stream_contains("404 Not found"), "POST /cmd_log_clear: gone (P3B), 404");
+	CHECK(stream_contains("404 Not found"), "POST /cmd_log_clear: gone (P3B), 404");
 	cli_post("/l2_del.json?idx=7", "");
 	drain(MSS_FULL);
 	CHECK(stream_contains("404 Not found"), "POST /l2_del.json: gone (do l2.delete, P7), 404");

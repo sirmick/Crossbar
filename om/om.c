@@ -36,14 +36,24 @@
 #include "layout.h"
 #include "om_gen.h"
 #include "om_strict.h"
-#include "cmd_editor.h"
 #include "con_ring.h"
 
 extern __code const struct machine machine;
 extern __xdata uint8_t cmd_words_len;
 extern __xdata uint8_t cmd_words_b[];
+#ifdef OM_RESOURCE
+#include "html_data.h"
+#include "cmd_editor.h"
+extern __xdata uint8_t webcmd_busy;
+#define om_lim om_data.limits
+#define field_name (om_data.text + fdx.name_offset)
+#define print_name(s) print_string_x((__xdata char *)(s))
+#else
 extern __code const char * __code const om_enum[];
 extern __code const struct om_lim om_lim[];
+#define field_name fdx.name
+#define print_name(s) print_string(s)
+#endif
 extern __code const char * __code const om_msg[];
 extern __xdata uint8_t flash_buf[FLASH_BUF_SIZE];
 extern __xdata struct flash_region_t flash_region;
@@ -102,7 +112,7 @@ static __xdata uint8_t r_land;		/* K: the instance found must be K */
 static __xdata uint8_t lv, lk, ln, la;	/* a level, its kind, count, arg */
 static __xdata uint8_t cur_e, cur_l, cur_f, cur_ok;	/* element, logical port, field, valid */
 static __xdata uint8_t * __xdata vp;	/* the current value */
-static __code const char * __xdata np;	/* the object's name, being walked */
+static OM_TEXT const char * __xdata np;	/* the object's name, being walked */
 static __xdata uint8_t e_star;		/* emit_obj: '*' for the indices (and help's forms) */
 /* the job */
 #define J_GET	1
@@ -139,6 +149,13 @@ static __xdata uint8_t r_first;	/* the first object a get or set path matched */
 static __xdata uint8_t zero;
 static __xdata uint16_t v16, pm;	/* pm: a port mask being built */
 static __code const uint8_t * __xdata cp;
+#ifdef OM_RESOURCE
+static __xdata const char * __xdata ep;  /* enum cursor */
+static __xdata const uint8_t * __xdata limit_ptr;
+#else
+#define ep cp
+#define limit_ptr cp
+#endif
 __xdata uint8_t om_val[OM_VMAX], om_fid;	/* a parsed or derived value */
 
 static __code const uint8_t tsize[] = {	/* by type; strings: their length + 1 */
@@ -154,7 +171,11 @@ static void sel_obj(uint8_t n)
 
 static void sel_field(void)		/* obx's field cur_f */
 {
+#ifdef OM_RESOURCE
+	memcpy(&fdx, &obx.f[cur_f], sizeof(fdx));
+#else
 	memcpyc((__xdata uint8_t *)&fdx, (__code const uint8_t *)&obx.f[cur_f], sizeof(fdx));
+#endif
 	ft = fdx.tw & T_TYPE;
 }
 
@@ -197,22 +218,44 @@ static uint8_t seg_is(__code const char *s)
 	return 1;
 }
 
-static void words(uint8_t e)		/* cp at om_enum[e]'s first word */
+#ifdef OM_RESOURCE
+static uint8_t enum_is(void)
 {
+	__xdata uint8_t *q = p;
+	__xdata const char *s = ep;
+	while (*s && *q == *s) {
+		q++;
+		s++;
+	}
+	if (*s || !(*q == '.' || *q == ',' || *q == ' ' || *q == 0))
+		return 0;
+	p = q;
+	return 1;
+}
+#else
+#define enum_is() seg_is((__code const char *)cp)
+#endif
+
+static void words(uint8_t e)		/* ep at om_enum[e]'s first word */
+{
+#ifdef OM_RESOURCE
+	ep = om_data.text + om_data.enums[e];
+#else
 	cp = (__code const uint8_t *)om_enum[e];
+#endif
 }
 
-static void skip1(void)			/* cp past a word */
+static void skip1(void)			/* ep past a word */
 {
-	while (*cp++);
+	while (*ep++);
 }
 
-static void print_words(void)		/* cp's words, space-separated (help: '|') */
+static void print_words(void)		/* ep's words, space-separated (help: '|') */
 {
-	while (*cp) {
-		print_string((__code const char *)cp);
+	while (*ep) {
+		print_name((OM_TEXT const char *)ep);
 		skip1();
-		if (*cp)
+		if (*ep)
 #if OM_HELP
 			write_char(e_star ? '|' : ' ');
 #else
@@ -285,8 +328,21 @@ static __xdata uint8_t *inst(__xdata uint8_t *base)
 #define X_RUN_ROLL	3
 #define X_ROLL_CAND	4
 #define X_CAND_ROLL	5
-static __xdata uint8_t * __code const x_dst[] = { CAND, ROLL, RUN, RUN, ROLL, CAND };
-static __xdata uint8_t * __code const x_src[] = { RUN, RUN, CAND, ROLL, CAND, ROLL };
+#ifdef OM_TRIAL
+#define X_CAND_STAGE	6
+#endif
+static __xdata uint8_t * __code const x_dst[] = {
+	CAND, ROLL, RUN, RUN, ROLL, CAND,
+#ifdef OM_TRIAL
+	CAND,
+#endif
+};
+static __xdata uint8_t * __code const x_src[] = {
+	RUN, RUN, CAND, ROLL, CAND, ROLL,
+#ifdef OM_TRIAL
+	(__xdata uint8_t *)&om_stage,
+#endif
+};
 #define X_STEPS	((sizeof(struct cfg) + X_CHUNK - 1) / X_CHUNK)
 #define X_LAST	(sizeof(struct cfg) - (X_STEPS - 1) * X_CHUNK)
 static __xdata uint8_t x_q[4], x_n, x_i, x_c;
@@ -375,7 +431,7 @@ static void emit_obj(void)		/* the instance's path: "port.3", "vlan.10" */
 			words(la);
 			for (v8 = v16; v8; v8--)
 				skip1();
-			print_string((__code const char *)cp);
+			print_name((OM_TEXT const char *)ep);
 		} else {
 			itoa_short(v16 + (lk == IX_NUM));
 		}
@@ -493,37 +549,37 @@ static uint8_t parse_dec(void)
 	return 1;
 }
 
-/* num[0..4) against a limit at cp, most significant byte first: <0, 0, >0 */
+/* num[0..4) against a limit at limit_ptr, most significant byte first: <0, 0, >0 */
 static int8_t cmp_lim(void)
 {
 	for (i = 4; i--; ) {
-		if (num[i] != cp[i])
-			return num[i] < cp[i] ? -1 : 1;
+		if (num[i] != limit_ptr[i])
+			return num[i] < limit_ptr[i] ? -1 : 1;
 	}
 	return 0;
 }
 
-static uint8_t in_lim(void)		/* num[] within the limit row at cp */
+static uint8_t in_lim(void)		/* num[] within the limit row at limit_ptr */
 {
 	if (cmp_lim() < 0)
 		return 0;
-	cp += 4;
+	limit_ptr += 4;
 	if (cmp_lim() > 0)
 		return 0;
 	return 1;
 }
 
-static void print_lim(void)		/* the limit row at cp: "lo-hi" */
+static void print_lim(void)		/* the limit row at limit_ptr: "lo-hi" */
 {
 	for (w = 0; w < 2; w++) {
 		for (i = 0; i < 4; i++)
-			num[i] = cp[i];
+			num[i] = limit_ptr[i];
 		num_len = 4;
 		emit_dec();
 		print_dig();
 		if (!w)
 			write_char('-');
-		cp += 4;
+		limit_ptr += 4;
 	}
 }
 
@@ -583,9 +639,12 @@ static void emit_value(void)		/* fd's value at vp */
 		return;
 	case T_ENUM:
 		words(fdx.arg);
-		for (v8 = *vp; v8 && *cp; v8--)
+		for (v8 = *vp; v8 && *ep; v8--)
 			skip1();
-		print_string(*cp ? (__code const char *)cp : "?");	/* past the words: ? */
+		if (*ep)
+			print_name((OM_TEXT const char *)ep);
+		else
+			write_char('?');	/* past the words: ? */
 		return;
 	case T_SECRET:
 		if (!c_def) {
@@ -632,11 +691,11 @@ static void emit_value(void)		/* fd's value at vp */
 			v16 |= (uint16_t)vp[1] << 8;
 		k = 0;
 		words(fdx.arg);
-		for (v8 = 0; *cp; v8++) {
+		for (v8 = 0; *ep; v8++) {
 			if (v16 & ((uint16_t)1 << v8)) {
 				if (k)
 					write_char(',');
-				print_string((__code const char *)cp);
+				print_name((OM_TEXT const char *)ep);
 				k = 1;
 			}
 			skip1();
@@ -689,9 +748,9 @@ static void emit_value(void)		/* fd's value at vp */
 static void emit_path(void)
 {
 	emit_obj();
-	if (*fdx.name) {		/* "": the instance's one value */
+	if (*field_name) {		/* "": the instance's one value */
 		write_char('.');
-		print_string(fdx.name);
+		print_name(field_name);
 	}
 }
 
@@ -800,16 +859,16 @@ static uint8_t str_ch(void)		/* v8 may be in fdx's Str or Secret */
 
 static void lim_form(void)		/* fdx's limits: "lo-hi"; I16 and TZ "lo..hi", as their values print */
 {
-	cp = (__code const uint8_t *)&om_lim[fdx.arg];
+	limit_ptr = (OM_TEXT const uint8_t *)&om_lim[fdx.arg];
 	if (ft == T_I16 || ft == T_TZ) {
 		for (w = 0; w < 2; w++) {
-			om_val[0] = cp[0];
-			om_val[1] = cp[1] ^ 0x80;
+			om_val[0] = limit_ptr[0];
+			om_val[1] = limit_ptr[1] ^ 0x80;
 			vp = om_val;
 			emit_value();
 			if (!w)
 				print_string("..");
-			cp += 4;
+			limit_ptr += 4;
 		}
 		return;
 	}
@@ -830,8 +889,8 @@ static uint8_t parse_value(void)
 		break;
 	case T_ENUM:
 		words(fdx.arg);
-		for (v8 = 0; *cp; v8++) {
-			if (seg_is((__code const char *)cp)) {
+		for (v8 = 0; *ep; v8++) {
+			if (enum_is()) {
 				om_val[0] = v8;
 				goto end;
 			}
@@ -922,12 +981,12 @@ bad_mac:
 		if (!seg_is("none")) {
 			while (1) {
 				words(fdx.arg);
-				for (v8 = 0; *cp; v8++) {
-					if (seg_is((__code const char *)cp))
+				for (v8 = 0; *ep; v8++) {
+					if (enum_is())
 						break;
 					skip1();
 				}
-				if (!*cp)
+				if (!*ep)
 					goto bad_words;
 				v16 |= (uint16_t)1 << v8;
 				if (ch() != ',')
@@ -974,7 +1033,7 @@ bad_mac:
 		if (!parse_dec())
 			goto bad_range;
 in_range:
-		cp = (__code const uint8_t *)&om_lim[fdx.arg];
+		limit_ptr = (OM_TEXT const uint8_t *)&om_lim[fdx.arg];
 		if (!in_lim())
 			goto bad_range;
 		for (i = 0; i < 4; i++)
@@ -1258,8 +1317,8 @@ static uint8_t ix_parse(void)
 	lvl_load();
 	if (lk == IX_WORD) {
 		words(la);
-		for (v16 = 0; *cp; v16++) {
-			if (seg_is((__code const char *)cp))
+		for (v16 = 0; *ep; v16++) {
+			if (enum_is())
 				goto got;
 			skip1();
 		}
@@ -1290,7 +1349,7 @@ static uint8_t ix_parse(void)
 			goto bad;
 	}
 	else {
-		cp = (__code const uint8_t *)&om_lim[la];
+		limit_ptr = (OM_TEXT const uint8_t *)&om_lim[la];
 		if (!in_lim())
 			goto bad;
 	}
@@ -1331,7 +1390,7 @@ static void ix_form(void)		/* level lv's indices: "1-8", "0-15", "lo-hi", the wo
 		print_string("0-");
 		itoa_short(ln - 1);
 	} else if (lk == IX_KEY || lk == IX_STREAM) {
-		cp = (__code const uint8_t *)&om_lim[la];
+		limit_ptr = (OM_TEXT const uint8_t *)&om_lim[la];
 		print_lim();
 	} else {
 		words(la);
@@ -1394,14 +1453,16 @@ static uint8_t match(void)
 static uint8_t fmatch(uint8_t exact)
 {
 	__xdata uint8_t *q = r_rest;
-	__code const char *s = fdx.name;
+	OM_TEXT const char *s = field_name;
 	while (!(*q == ' ' || *q == 0) && *q == *s) {
 		q++;
 		s++;
 	}
 	if (!(*q == ' ' || *q == 0))
 		return 0;
-	cp = (__code const uint8_t *)s;	/* the rest of the name (om_tab()) */
+#ifdef OM_RESOURCE
+	ep = s;
+#endif
 	if (!*s)
 		return 1;
 	return !exact && (q == r_rest || *s == '.');
@@ -1427,7 +1488,7 @@ static void path_err(void)
 			sel_field();
 			if (cur_f)
 				write_char(' ');
-			print_string(fdx.name);
+			print_name(field_name);
 		}
 	} else {
 		e_star = 1;
@@ -1619,9 +1680,9 @@ static void next_instance(void)
  * index straight: no get can run meanwhile (om_cmd() refuses while om_busy).
  */
 __xdata uint8_t om_apply_st, om_confirm_s, om_confirmed, om_dirty, om_cut, om_full;
-#ifdef CONFIG_RX_SIM
+#ifdef OM_TRIAL
 __xdata uint8_t om_trial;
-#ifdef CONFIG_RX_NETRAM
+#if defined(CONFIG_RX_NETRAM) && !defined(CONFIG_RX_MANAGED)
 /* Only the first local apply after an unbound boot may qualify. The
  * instance walk invalidates it on any change outside the M1 binding. */
 static __xdata uint8_t enrollment_only;
@@ -1727,7 +1788,7 @@ uint8_t om_apply_next(void) __banked
 		return OM_A_MORE;
 	if (om_apply_st == E_CFGAPPLY_UNDO)
 		om_pend++;		/* the candidate keeps what is undone */
-#ifdef CONFIG_RX_NETRAM
+#if defined(CONFIG_RX_NETRAM) && !defined(CONFIG_RX_MANAGED)
 	if (a_o != O_CFG_CONTROLLER)
 		enrollment_only = 0;
 #endif
@@ -1762,7 +1823,7 @@ void om_settle(uint8_t r) __banked
 {
 	if (om_apply_st == E_CFGAPPLY_UNDO) {
 		om_apply_st = r == OM_A_DONE ? E_CFGAPPLY_ROLLED_BACK : E_CFGAPPLY_FAILED;
-#ifdef CONFIG_RX_SIM
+#ifdef OM_TRIAL
 		/* A failed managed apply must not leave its candidate for local apply. */
 		if (om_trial == TRIAL_ACTIVE) {
 			a_timeout = 1;
@@ -1785,7 +1846,7 @@ void om_settle(uint8_t r) __banked
 
 uint8_t om_copy(void) __banked		/* the queued copies' next chunk: 1 while more */
 {
-#ifdef CONFIG_RX_SIM
+#ifdef OM_TRIAL
 	if (om_trial == TRIAL_ACTIVE) {
 		if (x_step())
 			return 1;
@@ -1823,11 +1884,15 @@ uint8_t receipt_ready(void) __banked
 }
 #endif
 
-#ifdef CONFIG_RX_SIM
+#ifdef OM_TRIAL
 uint8_t om_trial_begin(void) __banked
 {
 	if (om_trial || om_booting || cli_job || om_busy() || om_pend ||
-#ifdef CONFIG_RX_NETRAM
+#ifdef CONFIG_RX_MANAGED
+	    om_dirty || fl_kind ||
+	    !cfg_run.controller.passkey[0] ||
+	    om_apply_st == E_CFGAPPLY_CONFIRM || om_apply_st == E_CFGAPPLY_FAILED
+#elif defined(CONFIG_RX_NETRAM)
 	    !enrollment_only || om_apply_st != E_CFGAPPLY_DONE
 #else
 	    /* Blank startup boots the embedded factory config dirty. Only
@@ -1843,27 +1908,36 @@ uint8_t om_trial_begin(void) __banked
 	return 1;
 }
 
-/* After strict success, compare both sides of hostname in bounded
- * chunks, including every keyed slot and local-only field. */
+/* Strict validation produced a complete snapshot with local fields merged.
+ * Reject a no-op before claiming the job. Until then the receiver can still
+ * cancel, so even the first chunk of the candidate must remain untouched. */
 uint8_t om_trial_step(void) __banked
 {
-	enum { HOST_START = offsetof(struct cfg, sys.hostname),
-	       HOST_END = HOST_START + sizeof(cfg_run.sys.hostname) };
 	if (!trial_at) {
-		if (memcmp(RUN, &om_stage, HOST_START) ||
-		    !memcmp(cfg_run.sys.hostname, om_stage.sys.hostname, sizeof(cfg_run.sys.hostname)))
+		/* Keep the enrolled identity and the current confirmation path. */
+		if (memcmp(cfg_run.sys.mac, om_stage.sys.mac, sizeof(cfg_run.sys.mac)) ||
+		    memcmp(&cfg_run.controller, &om_stage.controller, sizeof(cfg_run.controller)) ||
+		    memcmp(cfg_run.web.password, om_stage.web.password, sizeof(cfg_run.web.password)))
 			return TRIAL_REJECT;
-		trial_at = HOST_END;
+#ifdef CONFIG_RX_NETRAM
+		if (cfg_run.mgmt.vlan != om_stage.mgmt.vlan)
+			return TRIAL_REJECT;
+#ifdef CONFIG_RX_ROUTED
+		if (cfg_run.controller.address[0] && (cfg_run.mgmt.mode != om_stage.mgmt.mode ||
+		    memcmp(cfg_run.mgmt.ip, om_stage.mgmt.ip, sizeof(cfg_run.mgmt.ip))))
+			return TRIAL_REJECT;
+#endif
+#endif
 	}
-	if (memcmp(RUN + trial_at, (__xdata uint8_t *)&om_stage + trial_at,
-	           sizeof(struct cfg) - trial_at > X_CHUNK ? X_CHUNK : sizeof(struct cfg) - trial_at))
-		return TRIAL_REJECT;
-	trial_at += X_CHUNK;
-	if (trial_at < sizeof(struct cfg))
-		return TRIAL_MORE;
+	if (!memcmp(RUN + trial_at, (__xdata uint8_t *)&om_stage + trial_at,
+	            sizeof(struct cfg) - trial_at > X_CHUNK ? X_CHUNK : sizeof(struct cfg) - trial_at)) {
+		trial_at += X_CHUNK;
+		return trial_at < sizeof(struct cfg) ? TRIAL_MORE : TRIAL_REJECT;
+	}
 	if (!om_job_start())
 		return TRIAL_REJECT;
-	memcpy(cfg_cand.sys.hostname, om_stage.sys.hostname, sizeof(cfg_run.sys.hostname));
+	/* The cfg job drains all three copies before invoking any handler. */
+	x_add(X_CAND_STAGE);
 	l_saved = om_confirmed = 0;
 	om_pend = 1;
 	om_confirm_s = 60;
@@ -1908,7 +1982,7 @@ static void apply_go(void)		/* the checks passed: hand the candidate to the cfg 
 		j_hit = JH_ERR;
 		return;
 	}
-#ifdef CONFIG_RX_NETRAM
+#if defined(CONFIG_RX_NETRAM) && !defined(CONFIG_RX_MANAGED)
 	/* Separate branches avoid a bit-addressable SDCC temporary. */
 	enrollment_only = 0;
 	if (om_apply_st == E_CFGAPPLY_IDLE && !cfg_run.controller.passkey[0])
@@ -2294,8 +2368,6 @@ static void om_set(uint8_t del)
 	}
 	if (!del) {
 		p = cmd_words_len > 2 ? cmd_buffer + cmd_words_b[2] : &zero;
-		if (ft == T_SECRET)
-			cmd_words_len = 0;	/* cmd_parser must not recall this command */
 		if (!parse_value())
 			return;
 	}
@@ -3164,7 +3236,7 @@ static uint8_t d_inst(void)
 		num[0] = r_v;
 		num[1] = r_v >> 8;
 		num[2] = num[3] = 0;
-		cp = (__code const uint8_t *)&om_lim[obx.a[0]];
+		limit_ptr = (OM_TEXT const uint8_t *)&om_lim[obx.a[0]];
 		if (!in_lim())
 			return 0;
 		first_inst();
@@ -3349,7 +3421,7 @@ static uint8_t sector_ok(uint8_t dflt)
 	return 0;
 }
 
-static __code const char w_load[] = "saved\0default\0";	/* load's words: om_tab() completes them */
+static __code const char w_load[] = "saved\0default\0";
 
 static void load_cmd(void)
 {
@@ -3379,19 +3451,27 @@ static uint8_t save_start(void)
 	return 1;
 }
 
-#ifdef CONFIG_RX_SAVE_SIM
-/* Only one managed attempt per boot and no CLI save in this profile.
- * TRIAL_SETTLED still excludes other OM users. FAILED is provisional
- * while FL_SAVE reads back the sector, so wait for FL_DONE first. */
+#if defined(CONFIG_RX_SAVE_SIM) || defined(CONFIG_RX_MANAGED)
+/* A previous CLI save may already say DONE. Start a new job exactly once
+ * per confirmed trial and wait through readback before trusting bs.save. */
 uint8_t om_trial_save(void) __banked
 {
-	if (bs.save == E_CFGSAVE_IDLE && !save_start())
-		bs.save = E_CFGSAVE_FAILED;
+	static __xdata uint8_t saving;
+	if (!saving) {
+		if (!save_start()) {
+			bs.save = E_CFGSAVE_FAILED;
+			return 13;
+		}
+		saving = 1;
+	}
 	if (fl_kind == FL_SAVE)
 		return 7;
+	saving = 0;
 	return bs.save == E_CFGSAVE_DONE ? 12 : 13;
 }
-#elif !defined(CONFIG_RX_NETRAM)
+#endif
+
+#if !defined(CONFIG_RX_NETRAM) || defined(CONFIG_RX_MANAGED)
 static void save_cmd(void)
 {
 	if (in_window())
@@ -3528,7 +3608,8 @@ static uint8_t bin_line(void)
 #ifdef O_CFG_CONTROLLER
 				/* Ordinary load default replaces pending edits. Keep the
 				 * active local credentials before counting differences. */
-				if (!l_saved && cfg_run.controller.passkey[0]) {
+				if (!l_saved && (cfg_run.controller.passkey[0]
+				   )) {
 					memcpy(&cfg_cand.controller, &cfg_run.controller, sizeof(cfg_run.controller));
 					memcpy(cfg_cand.web.password, cfg_run.web.password, sizeof(cfg_run.web.password));
 				}
@@ -3565,37 +3646,62 @@ static uint8_t bin_line(void)
 	return 0;
 }
 
-/* the verbs, in om_cmd()'s order: om_tab() completes them too */
-static __code const char om_verbs[] =	/* Tab: to the "" (h<Tab> is help) */
-	"get\0set\0del\0do\0diff\0apply\0confirm\0discard\0save\0load\0help\0\0h\0?\0";
-#define V_DO	3
-#define V_PATH	4	/* get to diff: a path */
-#define V_LOAD	9
-#define V_HELP	10	/* and h, ?: help */
-#define V_N	14
+/* The verbs in om_cmd() order. All aliases after load dispatch to help. */
+static __code const char om_verbs[] =
+	"get\0set\0del\0do\0diff\0apply\0confirm\0discard\0save\0load\0help\0h\0?\0";
 
 static uint8_t verb_of(void)		/* the verb at p: its index, or 0xff */
 {
 	cp = (__code const uint8_t *)om_verbs;
-	for (k = 0; k < V_N; k++) {
-		if (*cp && seg_is((__code const char *)cp))
+	for (k = 0; *cp; k++) {
+		if (seg_is((__code const char *)cp))
 			return k;
-		skip1();
+		while (*cp++);
 	}
 	return 0xff;
 }
 
 uint8_t om_cmd(void) __banked
 {
-#ifdef CONFIG_RX_SIM
+#ifdef OM_TRIAL
 	if (om_trial == TRIAL_ACTIVE || om_trial == TRIAL_SETTLED) {
 		err_line("err: applying\n");
 		return 1;
 	}
 #endif
 	word(0);
+#ifdef CONFIG_RX_MANAGED
+	/* Explicit serial opt-in only. Never accept this verb through /cli. */
+	if (!cmd_capture && seg_is("deploy") && at_end()) {
+		if (cmd_words_len == 1 && om_trial_begin()) {
+			om_trial_lost = 0;
+			deploy_job = 6;
+			ok();
+		} else if (cmd_words_len == 2) {
+			word(1);
+			if (!seg_is("status") || !at_end())
+				err_line("err deploy: status\n");
+			else {
+				if (!deploy_job)
+					print_string("deploy idle\n");
+				else if (deploy_job == 12)
+					print_string("deploy saved\n");
+				else if (deploy_job == 13)
+					print_string("deploy save_failed\n");
+				else if (deploy_job == 11)
+					print_string("deploy rollback_failed\n");
+				else
+					print_string("deploy aborted\n");
+				ok();
+			}
+		} else
+			err_line("err deploy: check binding and save edits\n");
+		return 1;
+	}
+	word(0);
+#endif
 	k = verb_of();
-#ifdef CONFIG_RX_SIM
+#ifdef OM_TRIAL
 	if (om_trial == TRIAL_FAULT && k != 0) {
 		err_line("err: rollback failed\n");
 		return 1;
@@ -3643,7 +3749,7 @@ uint8_t om_cmd(void) __banked
 	case 8:
 #ifdef CONFIG_RX_SAVE_SIM
 		err_line("err: managed save only\n");
-#elif defined(CONFIG_RX_NETRAM)
+#elif defined(CONFIG_RX_NETRAM) && !defined(CONFIG_RX_MANAGED)
 		err_line("err: RAM only\n");
 #else
 		save_cmd();
@@ -3680,7 +3786,7 @@ uint8_t om_cmd(void) __banked
 	return 1;
 }
 
-#ifndef SCHEDTEST	/* schedtest has no line editor (cmd_editor.c): no completion */
+#ifdef OM_RESOURCE
 /*
  * Tab completion (DESIGN.md 13): con_line's last word, at the cursor, against
  * the verbs, the tables' paths and load's words (not a value after set: the
@@ -3735,22 +3841,26 @@ static void t_cand(void)		/* om_txt's candidate, if it starts as the word does *
 	t_n++;
 }
 
-static void t_seg(uint8_t end)		/* cp's segment, then '.' if one follows, else end */
+/* A segment from the shared schema. Never complete a field value. */
+static void t_seg(uint8_t end)
 {
 	if (t_skip())
 		return;
 	om_cap = 1;
-	while (*cp && *cp != '.')
-		write_char(*cp++);
-	write_char(*cp == '.' ? '.' : end);
+	while (*ep && *ep != '.')
+		write_char(*ep++);
+	write_char(*ep == '.' ? '.' : end);
 	t_cand();
 }
 
-static void t_words(void)		/* cp's words */
+/* Verbs, load arguments and the state prefix are literals in CODE. */
+static void t_literal(uint8_t end)
 {
-	while (*cp) {
-		t_seg(' ');
-		skip1();
+	if (!t_skip()) {
+		om_cap = 1;
+		print_string((__code const char *)cp);
+		write_char(end);
+		t_cand();
 	}
 }
 
@@ -3769,14 +3879,14 @@ static void t_ix(void)			/* level lv's indices */
 	lvl_load();
 	if (lk == IX_WORD) {
 		words(la);
-		while (*cp) {
+		while (*ep) {
 			t_seg('.');
 			skip1();
 		}
 		return;
 	}
 	for (w = 1; w <= ln; w++) {
-		v16 = w;
+		v16 = w - (lk == IX_IDX);
 		if (lk == IX_KEY) {
 			ks = w - 1;
 			v16 = key_at(CAND);
@@ -3799,11 +3909,7 @@ uint8_t om_tab(uint8_t arg) __banked
 		if (t_list)
 			write_char('\n');
 	}
-#ifdef CONFIG_RX_SIM
-	if (om_trial)
-		goto bel;
-#endif
-	if (cursor != cmd_line_len || om_busy() || cli_job)
+	if (om_trial || cursor != cmd_line_len || om_busy() || cli_job || webcmd_busy)
 		goto bel;
 	con_line[cmd_line_len] = 0;
 	memcpy(cmd_buffer, con_line, CMD_BUF_SIZE);
@@ -3825,28 +3931,32 @@ uint8_t om_tab(uint8_t arg) __banked
 	t_adv = 0;
 	om_cap = 0xff;				/* ix_parse()'s err: nowhere */
 	if (!cmd_words_len) {
+		cp = (__code const uint8_t *)"deploy";
+		t_literal(' ');
 		cp = (__code const uint8_t *)om_verbs;
 		goto words;
 	}
 	word(0);
+	if (cmd_words_len == 1 && seg_is("deploy") && at_end()) {
+		cp = (__code const uint8_t *)"status";
+		t_literal(' ');
+		goto end;
+	}
+	word(0);
 	t_v = verb_of();
-	if (t_v == V_LOAD && cmd_words_len == 1) {
+	if (t_v == 9 && cmd_words_len == 1) {
 		cp = (__code const uint8_t *)w_load;
 		goto words;
 	}
-#if OM_HELP
-	if ((t_v > V_PATH && t_v < V_HELP) || t_v == 0xff || (t_v && cmd_words_len > 1))
-#else
-	if (t_v > V_PATH || (t_v && cmd_words_len > 1))
-#endif
-		goto end;			/* a path: get's words, the others' (help's) first */
+	if (t_v > 4 || (t_v && cmd_words_len > 1))
+		goto end;			/* get accepts multiple paths, other verbs one */
 	if (t_pre[-1] == '.') {			/* the path: the word to its last '.' */
 		t_pre[-1] = 0;
 		p = r_path;
 	} else {				/* none: an empty path */
 		if (!t_o) {
 			cp = (__code const uint8_t *)s_state;
-			t_seg('.');
+			t_literal('.');
 		}
 		p = &zero;
 	}
@@ -3862,26 +3972,29 @@ uint8_t om_tab(uint8_t arg) __banked
 			if (nc() == '#') {
 				t_ix();
 			} else {
-				cp = (__code const uint8_t *)np;
+				ep = np;
 				t_seg('.');
 			}
 			break;
 		}
 		for (cur_f = 0; cur_f < obx.nf; cur_f++) {
 			sel_field();
-			if ((ft == T_ACT) != (t_v == V_DO) && t_v < V_HELP)
-				continue;		/* help: the actions too */
-			if (!fmatch(0) || !*cp)		/* under the path: cp its rest */
+			if ((ft == T_ACT) != (t_v == 3))
+				continue;		/* actions only after do */
+			if (!fmatch(0) || !*ep)		/* ep is the remaining field name */
 				continue;
-			if (*cp == '.')
-				cp++;
+			if (*ep == '.')
+				ep++;
 			t_seg(' ');
 		}
 		break;
 	}
 	goto end;
 words:
-	t_words();
+	while (*cp) {
+		t_literal(' ');
+		while (*cp++);
+	}
 end:
 	om_cap = 0;
 	if (t_more) {
@@ -3899,26 +4012,43 @@ end:
 			write_char_no_syslog(con_line[k]);
 		return 1;
 	}
-	/*
-	 * The completion goes into the RX ring in front of what came after the
-	 * Tab, and the editor types it in. The reader's con_rx_tail moves back a
-	 * byte at a time, and never to within 3 of the ISR's head: the ISR never
-	 * writes the byte before the tail (CON_ISR_RX's full).
-	 */
+	/* Append atomically in the editor. Leave queued UART input untouched. */
 	if (t_n) {
 		memcpy(om_txt, t_best, OM_TXT);
 		p = t_pre;
-		t_same();			/* k: the word's part, t_best's start */
+		t_same();
 		for (w = k; t_best[w]; w++);
-		if (w != k) {
-			while (w != k && (uint8_t)(con_rx_head - con_rx_tail) < CON_RX_SIZE - 3)
-				con_rx_buf[--con_rx_tail] = t_best[--w];
+		if (w != k && cmd_line_len + w - k < CMD_BUF_SIZE) {
+			while (k < w) {
+				con_line[cmd_line_len++] = t_best[k++];
+				write_char_no_syslog(con_line[cursor++]);
+			}
 			return 0;
 		}
 	}
 bel:
 	om_cap = 0;
 	write_char('\a');
+	return 1;
+}
+#endif
+
+#ifdef OM_RESOURCE
+/* Both the read length and the expected CRC come from this firmware
+ * build. Never follow offsets in a partial or mismatched resource. */
+#if FDATA_SIZE_schema_bin != OM_RESOURCE_SIZE
+#error "schema resource size mismatch"
+#endif
+uint8_t om_resource_load(void) __banked
+{
+	flash_region.addr = FDATA_START_schema_bin;
+	flash_region.len = OM_RESOURCE_SIZE;
+	flash_read_bulk((__xdata uint8_t *)&om_data);
+	crc_value = 0;
+	for (v16 = 0; v16 < OM_RESOURCE_SIZE; v16++)
+		crc16_bank1((__xdata uint8_t *)&om_data + v16);
+	if (crc_value != OM_RESOURCE_CRC)
+		return 0;
 	return 1;
 }
 #endif
@@ -3978,8 +4108,16 @@ static uint8_t boot_reset(void)
 	d_e = 0;
 	d_base = CAND;
 	while (def_step());
+#ifdef OM_RESOURCE
+	if (b_n)
+		bs.reset[b_n++] = ' ';
+	for (np = obx.name; *np && b_n < sizeof(bs.reset) - 1; np++)
+		bs.reset[b_n++] = *np;
+	bs.reset[b_n] = 0;
+#else
 	cp = (__code const uint8_t *)obx.name;
 	note();
+#endif
 	return 1;
 }
 
@@ -4055,7 +4193,7 @@ uint8_t om_get_cfg(uint8_t idx) __banked
 /* the prompt: "[confirm N] " in a window, "*" while the candidate differs */
 void om_prompt(void) __banked
 {
-#ifdef CONFIG_RX_SIM
+#ifdef OM_TRIAL
 	if (om_trial == TRIAL_ACTIVE) {
 		print_string("[applying] ");
 		return;

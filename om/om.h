@@ -62,8 +62,19 @@
 #define W_SFP		2
 #define W_10G		3
 
+/* Managed images load the public records once from the UI resource.
+ * Only offsets, never C pointers, are serialized. */
+#ifdef OM_RESOURCE
+#define OM_TEXT __xdata
+#else
+#define OM_TEXT __code
+#endif
 struct om_field {
+#ifdef OM_RESOURCE
+	uint16_t name_offset;
+#else
 	__code const char *name;
+#endif
 	uint8_t id;		/* stable ID (schema/registry.txt), config fields */
 	uint8_t tw;		/* type | when << T_WHEN | T_DERIVED */
 	uint8_t off;		/* offsetof in the element's struct */
@@ -75,8 +86,8 @@ struct om_lim {
 };
 
 struct om_obj {
-	__code const char *name;	/* the path, '#' an index: "port.#", "port.#.storm.#" */
-	__code const struct om_field *f;
+	OM_TEXT const char *name;	/* the path, '#' an index: "port.#", "port.#.storm.#" */
+	OM_TEXT const struct om_field *f;
 	__code const uint8_t *def;	/* element default (config); keyed: then the default entries */
 	uint16_t base;		/* offsetof(struct cfg, obj); 0 in om_st */
 	uint8_t id, flags, nf, size;
@@ -147,16 +158,20 @@ void om_undo(void) __banked;		/* running back to the rollback copy; walk again *
 void om_settle(uint8_t r) __banked;	/* the walk is over (r: its last result): its copies queued */
 uint8_t om_copy(void) __banked;		/* the queued copies' next chunk: 1 while more */
 void om_prompt(void) __banked;		/* "[confirm N] " and "*" before "> " */
-#ifdef CONFIG_RX_SIM
+#if defined(CONFIG_RX_SIM) || defined(CONFIG_RX_MANAGED)
+#define OM_TRIAL
 enum { TRIAL_IDLE, TRIAL_ACTIVE, TRIAL_SETTLED, TRIAL_FAULT };
 extern __xdata uint8_t om_trial;
 #ifdef CONFIG_RX_NETRAM
 extern __xdata uint8_t om_trial_lost;
-#ifdef CONFIG_RX_SAVE_SIM
-uint8_t om_trial_save(void) __banked; /* sim_job: 7 pending, 12 verified, 13 failed */
+#if defined(CONFIG_RX_SAVE_SIM) || defined(CONFIG_RX_MANAGED)
+uint8_t om_trial_save(void) __banked; /* 7 pending, 12 verified, 13 failed */
 #endif
 #endif
 extern __xdata uint16_t om_deadline;
+#ifdef CONFIG_RX_MANAGED
+extern __xdata uint8_t deploy_job;
+#endif
 uint8_t om_trial_begin(void) __banked;
 enum { TRIAL_REJECT, TRIAL_MORE, TRIAL_STARTED };
 uint8_t om_trial_step(void) __banked;
@@ -170,13 +185,11 @@ void om_job_wake(void) __banked;		/* om_job.c: confirm came */
 extern __xdata uint8_t om_cap, om_txt[OM_TXT];
 void om_capture(char c) __banked;	/* write_char's, while om_cap */
 
+#ifdef OM_RESOURCE
+uint8_t om_resource_load(void) __banked;
+#endif
 void om_init(void) __banked;		/* defaults into every copy */
 uint8_t om_cmd(void) __banked;		/* get set del diff apply confirm discard do save load: 0 if none */
-/* Tab on con_line: OM_TAB_NEW (+ 1: list), or OM_TAB_MORE: its next step.
- * 0 completed, 1 nothing (BEL: the next Tab lists), OM_TAB_MORE: call again */
-#define OM_TAB_MORE	2
-#define OM_TAB_NEW	3
-uint8_t om_tab(uint8_t arg) __banked;
 uint8_t om_line(void) __banked;		/* the cli job's next line; 0 when done */
 void om_boot_apply(void) __banked;	/* after the boot config: apply it */
 uint8_t om_boot_load(uint8_t dflt) __banked;	/* the saved (or default) sector into the candidate: E_CFGFORMAT_* */

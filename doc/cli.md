@@ -119,20 +119,31 @@ load a file, or download it; Load into candidate sends `load default` and
 each line as a `set`, shows what was refused and the `diff`, and Apply and
 Save in the top bar make it running and saved.
 
-## Tab completion
+## Managed deployment
 
-Tab at the end of a console line completes the verb, then the path a segment
-at a time (objects, port numbers, indices, fields; actions after `do`), then
-words (`load saved|default`). When several names fit, it completes what they
-share (`get sy` becomes `get sys`: sys and syslog), and a second Tab lists them
-and redraws the line. It beeps when nothing fits, or while a job runs.
+Only the [managed build](../controller/managed.md) accepts `deploy` on
+the serial console. Save the local enrollment and resolve local edits
+first. Arm the exact publication on the controller before issuing
+`deploy`. An initial `ok` means the request was accepted. Check
+`deploy status` after settlement and verify `get state.cfg`.
+Ordinary `apply` and `save` remain local.
+
+## Serial editing
+
+Use Left and Right to move, Backspace to erase the previous character and
+Delete to erase the next one. The managed builds ending in `-s-managed`
+also complete verbs and path segments at the end of the line. Try
+`get sys.ho<Tab>` or `get port.2.storm.b<Tab>`. A second Tab after an
+ambiguous prefix lists candidates. Values are left alone. Completion
+is unavailable while OM or a managed deployment is busy. A bell
+means the line could not be extended. Up and Down remain disabled on
+serial. The browser CLI retains its own completion and history.
 
 ## Help
 
 `h`, `help` and `?` are one command. Alone, one line per verb. With a path
 (`help port.2.speed`), the object's tip and one line per field; `help -a`,
-every path (the web UI's Schema page reads it). Tab completes after `help` as
-after `get`. The lines have a fixed format other tools parse, after a first
+every path (the web UI's Schema page reads it). The lines have a fixed format other tools parse, after a first
 `help 1` line naming its version:
 
 ```

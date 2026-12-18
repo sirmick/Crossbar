@@ -209,9 +209,11 @@ int main(int argc,char **argv)
 	}
 	int l2=argc>=6 && !strcmp(argv[5],"--l2-config");
 	if (l2 && argc!=6) return 2;
-#ifdef SIM_L2_RAM
+#ifdef MANAGED_APPLY
+	if (!l2 && argc!=7) return 2;
+#elif defined(WITH_L2_APPLY)
 	if (!l2) return 2;
-#elif defined(SIM_ROUTED_RAM)
+#elif defined(WITH_ROUTED_APPLY)
 	if (argc!=7) return 2;
 #endif
 	unsigned long port=0;
@@ -255,8 +257,8 @@ int main(int argc,char **argv)
 		fprintf(stderr,"expected explicit L2 enrollment or new registry\n");
 		return 1;
 	}
-#ifdef SIM_ROUTED_RAM
-	if (mode!=STATIC_UDP) return 2;
+#ifdef WITH_ROUTED_APPLY
+	if (!l2 && mode!=STATIC_UDP) return 2;
 #endif
 	if (owned && mode==UNBOUND) mode=L2; /* Existing M1 registry. */
 	uint8_t controller[6]={0};
@@ -279,13 +281,17 @@ int main(int argc,char **argv)
 	struct pollfd poller[]={
 		{.fd=s,.events=POLLIN},{.fd=udp,.events=POLLIN},
 		{.fd=-1},{.fd=-1}, /* TFTP */
-#ifdef SIM_RAM
+#ifdef WITH_APPLY
 		{.fd=STDIN_FILENO,.events=POLLIN},
 #endif
 	};
-#ifdef SIM_RAM
+#ifdef WITH_APPLY
 	/* Consume one bounded line without blocking on a partial command. */
+#ifdef MANAGED_APPLY
+	char command[40];
+#else
 	char command[sizeof "apply 1"];
+#endif
 	size_t used=0;
 #endif
 	long long seen=0, last_send[2]={-1,-1};
@@ -308,8 +314,32 @@ int main(int argc,char **argv)
 		int r=poll(poller,sizeof poller/sizeof *poller,timeout);
 		if (r<0 && errno==EINTR) continue;
 		if (r<0 || (poller[0].revents & (POLLERR|POLLHUP|POLLNVAL))) die("poll");
-#ifdef SIM_RAM
+#ifdef WITH_APPLY
 		if (poller[4].revents) {
+#ifdef MANAGED_APPLY
+			char c;
+			ssize_t n=read(STDIN_FILENO,&c,1);
+			if (n<=0) {
+				if (!n || (errno!=EINTR && errno!=EAGAIN)) poller[4].fd=-1;
+			} else if (c!='\n') {
+				if (used<sizeof command) command[used++]=c;
+			} else {
+				/* One complete decimal revision. Discard long and binary lines. */
+				bool inspected=used>=6 && !memcmp(command,"retry ",6);
+				bool valid=used>6 && used<sizeof command &&
+				           (inspected || !memcmp(command,"apply ",6)) && command[6]!='0';
+				uint64_t rev=0;
+				for (size_t j=6;valid && j<used;j++) {
+					unsigned digit=command[j]-'0';
+					if (digit>9 || rev>(UINT64_MAX-digit)/10) valid=false;
+					else rev=rev*10+digit;
+				}
+				if (valid && delivery_arm_revision(&delivery,rev,inspected))
+					printf("armed %llu\n",(unsigned long long)rev);
+				else puts("refused");
+				used=0;
+			}
+#else
 			ssize_t n=read(STDIN_FILENO,command+used,sizeof command-used);
 			if (n<0 && (errno==EINTR || errno==EAGAIN)) continue;
 			if (n>0) used+=(size_t)n;
@@ -321,6 +351,7 @@ int main(int argc,char **argv)
 					fflush(stdout);
 				}
 			}
+#endif
 		}
 #endif
 		if (!poller[0].revents && !poller[1].revents) continue;
@@ -337,14 +368,14 @@ int main(int argc,char **argv)
 			ssize_t n=recvfrom(udp,&query,sizeof query,MSG_TRUNC,
 			                   (void*)&source,&len);
 			if (n!=sizeof *datagram && n!=sizeof query
-#ifdef SIM_ROUTED_RAM
+#ifdef WITH_ROUTED_APPLY
 			    && n!=sizeof(struct rc_l2_get)
 #endif
 			    ) continue;
 			if (len!=sizeof source || source.sin_family!=AF_INET ||
 			    !unicast(source.sin_addr) || source.sin_port!=htons(RC_CLIENT_PORT) ||
 			    memcmp(peer,datagram->mac,6) || !suitable(argv[1],source.sin_addr)) continue;
-#ifdef SIM_ROUTED_RAM
+#ifdef WITH_ROUTED_APPLY
 			if (n==sizeof(struct rc_l2_get)) {
 				delivery_applied(&delivery,udp,&source,&query,poller[3].revents & POLLIN);
 				continue;
@@ -372,7 +403,7 @@ int main(int argc,char **argv)
 				memcpy(out.dst,peer,6);
 				if (sendto(s,&out,ETH_HLEN+size,MSG_DONTWAIT,(void*)&addr,sizeof addr)
 				    !=(ssize_t)(ETH_HLEN+size)) {
-#ifdef SIM_L2_RAM
+#ifdef WITH_L2_APPLY
 					delivery_send_failed(&delivery);
 #else
 					delivery.deadline=0;
@@ -383,10 +414,10 @@ int main(int argc,char **argv)
 			if (memcmp(f.dst,f.p.kind==RC_DISCOVER?broadcast:self,6)) continue;
 			p=&f.p;
 		}
-#ifdef SIM_ROUTED_RAM
-		if (!routed) continue;
+#ifdef WITH_ROUTED_APPLY
+		if (!routed && !l2) continue;
 #endif
-#ifdef SIM_RAM
+#ifdef WITH_APPLY
 		if (!delivery_m1_reply(&delivery,p,now()==last_send[routed])) continue;
 #else
 		if (!RC_VALID(p) || now()==last_send[routed]) continue;
@@ -428,7 +459,7 @@ int main(int argc,char **argv)
 		ssize_t sent;
 		if (routed) {
 			uint64_t expires=(seen+75)*1000;
-#ifdef SIM_ROUTED_RAM
+#ifdef WITH_ROUTED_APPLY
 			if (p->kind==RC_REGISTER) expires=0;
 #endif
 			datagram->p=response;
@@ -443,7 +474,7 @@ int main(int argc,char **argv)
 			sent=sendto(s,&reply,sizeof reply,0,(void*)&addr,sizeof addr);
 			if (l2 && response.kind==RC_ACK) {
 				uint64_t expires=sent==sizeof reply ? (seen+75)*1000 : 0;
-#ifdef SIM_L2_RAM
+#ifdef WITH_L2_APPLY
 				/* REGISTER (including reconnect) requires a new heartbeat. */
 				if (p->kind==RC_REGISTER) expires=0;
 #endif
