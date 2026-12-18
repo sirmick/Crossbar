@@ -531,11 +531,26 @@ STEP(ctrl, tick)
 	return STEP_SLEEP(S_CTRL_TICK, 1000);
 }
 
+#if defined(M4_RECORD) && !defined(M4_LINK)
+#include "crypto/record.h"
+#elif defined(M4_PROBE) && !defined(M4_LINK)
+#include "crypto/probe.h"
+#endif
 #ifdef CONFIG_RX_NETWORK
 TASK(rxsim, fixed, once)
 STEP(rxsim, tick)
 {
-	receipt_tick();
+#if defined(M4_RECORD) && !defined(M4_LINK)
+	if (record_job && record_job <= RECORD_BUSY && !om_trial)
+		record_step();
+	else
+#elif defined(M4_PROBE) && !defined(M4_LINK)
+	/* Simulator only. No active deployment may share the digest engine. */
+	if (probe_job && probe_job <= PROBE_BUSY && !om_trial)
+		probe_step();
+	else
+#endif
+		receipt_tick();
 	return STEP_SLEEP(S_RXSIM_TICK, 5);
 }
 #endif

@@ -294,3 +294,4 @@ field 20.3 controller.address IPV4
 field 20.4 controller.port U16
 sfield 22.4 state.controller.address
 sfield 22.5 state.controller.port
+field 20.5 controller.switch_key Secret(32)

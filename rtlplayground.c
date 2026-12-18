@@ -993,7 +993,7 @@ void handle_tx(void)
 	}
 	for(uint8_t i = 0; i < UIP_UDP_CONNS; i++) {
 		uip_udp_periodic(i);
-#ifdef CONFIG_RX_ROUTED
+#if defined(CONFIG_RX_ROUTED) && !defined(M4_LINK)
 		/* RRQ uses the advertised port. DATA 1 chooses the server TID. */
 		if (rrq_sent) {
 			transfer->rport = 0;

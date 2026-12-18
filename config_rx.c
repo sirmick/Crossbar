@@ -9,18 +9,39 @@
 #error "Receiver exceeds digest limit"
 #endif
 
+#ifdef M4_LINK
+#include "shared/m4_link.h"
+#define BLOCK_SIZE M4_BLOCK
+#else
+#define BLOCK_SIZE 512
+#endif
+
 enum { IDLE, RECEIVE, HASH_START, HASHING, CHECK, DRAIN, VALID };
+#ifdef M4_LINK
+#define RX_MODE CFG_RX_ETH
+static __xdata uint8_t phase, next;
+static __xdata uint16_t total, used, merged;
+#else
+#define RX_MODE mode
 static __xdata uint8_t phase, next, mode;
 static __xdata uint16_t total, used, last_start, merged;
+#endif
 static __xdata uint8_t expected[32], actual[32];
 
 uint8_t cfg_rx_begin(const __xdata struct cfg_rx_offer *offer) __banked
 {
+#ifdef M4_LINK
+	if (phase || offer->mode != CFG_RX_ETH ||
+	    offer->length <= 8 || offer->length > CONFIG_LEN)
+		return 0;
+	next = 0;
+#else
 	if (phase || (offer->mode != CFG_RX_ETH && offer->mode != CFG_RX_TFTP) ||
 	    offer->length <= 8 || offer->length > CONFIG_LEN)
 		return 0;
 	mode = offer->mode;
 	next = mode == CFG_RX_TFTP;
+#endif
 	total = offer->length;
 	used = 0;
 	memcpy(expected, offer->digest, sizeof(expected));
@@ -33,9 +54,10 @@ __xdata struct cfg_rx_block cfg_rx_in;
 uint8_t cfg_rx_data(void) __banked
 {
 	static __xdata uint16_t n;
-	if (!phase || phase == DRAIN || mode != cfg_rx_in.mode)
+	if (!phase || phase == DRAIN || RX_MODE != cfg_rx_in.mode)
 		return 0;
 	n = cfg_rx_in.length;
+#ifndef M4_LINK
 	if (mode == CFG_RX_TFTP && used && cfg_rx_in.number == next - 1) {
 		if (n != used - last_start || (n && !cfg_rx_in.data))
 			return 0;
@@ -43,20 +65,23 @@ uint8_t cfg_rx_data(void) __banked
 			return 0;
 		return 1;
 	}
+#endif
 	if (phase != RECEIVE || cfg_rx_in.number != next)
 		return 0;
 
 	/* used <= total. Only TFTP can reach RECEIVE with no bytes left. */
-	if (n != (total - used > 512 ? 512 : total - used) || (n && !cfg_rx_in.data)) {
+	if (n != (total - used > BLOCK_SIZE ? BLOCK_SIZE : total - used) || (n && !cfg_rx_in.data)) {
 		phase = IDLE;
 		return 0;
 	}
 	if (n)
 		memcpy(om_input + used, cfg_rx_in.data, n);
+#ifndef M4_LINK
 	last_start = used;
+#endif
 	used += n;
 	next++;
-	if (n < 512 || (mode == CFG_RX_ETH && used == total))
+	if (n < BLOCK_SIZE || (RX_MODE == CFG_RX_ETH && used == total))
 		phase = HASH_START;
 	return 1;
 }

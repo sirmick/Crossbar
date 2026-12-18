@@ -6,7 +6,7 @@
 void udp_callbacks(void)
 {
 	if (
-#ifdef CONFIG_RX_ROUTED
+#if defined(CONFIG_RX_ROUTED) && !defined(M4_LINK)
 	    uip_udp_conn == transfer ||
 #endif
 	    uip_udp_conn->lport == HTONS(RC_CLIENT_PORT)) {

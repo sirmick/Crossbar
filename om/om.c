@@ -1890,7 +1890,11 @@ uint8_t om_trial_begin(void) __banked
 	if (om_trial || om_booting || cli_job || om_busy() || om_pend ||
 #ifdef CONFIG_RX_MANAGED
 	    om_dirty || fl_kind ||
+#ifdef M4_LINK
+	    !cfg_run.controller.switch_key[0] ||
+#else
 	    !cfg_run.controller.passkey[0] ||
+#endif
 	    om_apply_st == E_CFGAPPLY_CONFIRM || om_apply_st == E_CFGAPPLY_FAILED
 #elif defined(CONFIG_RX_NETRAM)
 	    !enrollment_only || om_apply_st != E_CFGAPPLY_DONE
@@ -3609,6 +3613,9 @@ static uint8_t bin_line(void)
 				/* Ordinary load default replaces pending edits. Keep the
 				 * active local credentials before counting differences. */
 				if (!l_saved && (cfg_run.controller.passkey[0]
+#ifdef M4_LINK
+				    || cfg_run.controller.switch_key[0]
+#endif
 				   )) {
 					memcpy(&cfg_cand.controller, &cfg_run.controller, sizeof(cfg_run.controller));
 					memcpy(cfg_cand.web.password, cfg_run.web.password, sizeof(cfg_run.web.password));

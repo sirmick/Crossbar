@@ -21,7 +21,7 @@ SRCS += $(OM_SRCS)
 $(shell mkdir -p $(OM_GEN))
 
 $(OM_GEN)/gen.stamp: $(OM_SCHEMA) tools/om_gen.py tools/check_layout.py om/om.mk $(if $(SHARED_SCHEMA),$(VERSION_HEADER))
-	python3 tools/om_gen.py $(addprefix -s ,$(OM_DIRS)) $(addprefix -x ,$(OM_SKIP)) -o $(OM_GEN) $(if $(SHARED_SCHEMA),--resource $(MACHINE) $(VERSION_EXTENSION)) \
+	python3 tools/om_gen.py $(addprefix -s ,$(OM_DIRS)) $(addprefix -x ,$(OM_SKIP)) -o $(OM_GEN) $(if $(filter link,$(M4_PROBE)),--m4-link) $(if $(SHARED_SCHEMA),--resource $(MACHINE) $(VERSION_EXTENSION)) \
 		$(if $(filter 1,$(OM_HELP)),--help-blob $(OM_GEN)/help.bin --help-room $$(($(HELP_END) - $(HELP_LOCATION))))
 	touch $@
 $(OM_GEN)/om_gen.h $(OM_GEN)/om_gen.c: $(OM_GEN)/gen.stamp ;

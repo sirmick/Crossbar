@@ -295,7 +295,7 @@ def main():
     simulate(image, machine, args.ovs, exercise)
 
 
-def simulate(image, machine, ovs, run):
+def simulate(image, machine, ovs, run, *, startup=None):
     os.umask(0o077)
     with network() as enter, tempfile.TemporaryDirectory() as tmp:
         sys.path.insert(0, str(ovs / "tests"))
@@ -306,7 +306,15 @@ def simulate(image, machine, ovs, run):
             fcntl.ioctl(tap, 0x400454ca, struct.pack("16sH", b"tap0", 0x1002))
             ip("link", "set", "tap0", "address", "02:00:00:00:00:25", "up")
             ip("addr", "add", GW + "/24", "dev", "tap0")
-            with Sim(str(image), board=str(board), map=str(image.parent / "rtlplayground.map"),
+            flash = None
+            if startup is not None:
+                check(0 < len(startup) <= 4096, "startup sector size")
+                flash = str(Path(tmp) / "flash")
+                chip = bytearray(image.read_bytes().ljust(2**21 if machine == BOARDS[0] else 2**19, b"\xff"))
+                chip[0x7f000:0x80000] = startup.ljust(4096, b"\xff")
+                Path(flash).write_bytes(chip)
+            with Sim(None if flash else str(image), flash=flash, board=str(board),
+                     map=str(image.parent / "rtlplayground.map"),
                      args=("--quiet",), stderr=subprocess.DEVNULL) as sim:
                 run(sim, tap.fileno(), Path(tmp), enter, machine, image)
     print("PASS", machine)

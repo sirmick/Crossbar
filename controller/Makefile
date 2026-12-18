@@ -13,6 +13,27 @@ build/rtlpgd: $(DAEMON_SRC) delivery.h ../shared/l2_config.h $(PUBLISH_HEADERS)
 	mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(DAEMON_SRC) $(LDFLAGS)
 
+# Offline one-session simulator peer. Excluded from all and router builds.
+LINK_SRC = link_peer.c apply.c sha256.c ../crypto/record.c ../crypto/probe.c ../crypto/digest.c
+LINK_DEPS = $(LINK_SRC) apply.h $(PUBLISH_HEADERS) ../shared/m4_link.h ../crypto/record.h \
+	../crypto/probe.h ../crypto/probe_chacha.h ../crypto/digest.h
+build/link-peer build/link-peer-san: $(LINK_DEPS)
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DM4_RECORD $(if $(filter %-san,$@),$(PUBLISH_SAN)) -o $@ $(LINK_SRC) $(LDFLAGS)
+
+build/link-peer-mips: $(LINK_DEPS)
+	test "$(words $(PUBLISH_TC))" = 1
+	mkdir -p build
+	$(PUBLISH_TC)/bin/mips-openwrt-linux-gcc $(CFLAGS) -DM4_RECORD -s -o $@ $(LINK_SRC)
+
+.PHONY: test-link-peer test-link-peer-mips
+test-link-peer: build/link-peer build/link-peer-san
+	python3 -B link_peer_test.py
+	python3 -B link_peer_test.py --peer sanitize
+
+test-link-peer-mips: build/link-peer-mips
+	STAGING_DIR="$(abspath $(STAGING_DIR))" python3 -B link_peer_test.py --peer mips
+
 # Build-time sidecars for the controller UI. No Python on the router.
 SCHEMA_HELP ?= $(wildcard ../output/*-compact-schema-*-rx-managed/om/schema-help.json)
 .PHONY: schema-help

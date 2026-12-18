@@ -191,6 +191,24 @@ RX_SUFFIX := $(RX_SUFFIX)-save
 CC_FLAGS += -DCONFIG_RX_SAVE_SIM
 endif
 PROBE_SUFFIX = $(DIGEST_SUFFIX)$(if $(filter 1,$(OM_STRICT)),-strict)$(RX_SUFFIX)
+ifdef M4_PROBE
+ifneq ($(RX),managed)
+$(error M4_PROBE requires RX=managed)
+endif
+ifeq ($(M4_PROBE),aes)
+CC_FLAGS += -DM4_AES
+else ifneq ($(filter record link,$(M4_PROBE)),)
+CC_FLAGS += -DM4_RECORD
+ifeq ($(M4_PROBE),link)
+CC_FLAGS += -DM4_LINK
+endif
+else ifneq ($(M4_PROBE),chacha)
+$(error M4_PROBE must be aes, chacha, record or link)
+endif
+CC_FLAGS += -DM4_PROBE
+OUTPUT_PREFIX = sim-only-
+PROBE_SUFFIX := $(PROBE_SUFFIX)-probe-$(M4_PROBE)
+endif
 ifndef BUILDDIR
 	BUILDDIR = output/$(MACHINE)$(if $(filter compact,$(LAYOUT)),-compact)$(if $(SHARED_SCHEMA),-schema)$(if $(SCHEDTEST),-schedtest$(if $(ST_NEG),-$(ST_NEG))$(if $(ST_CRASH),-crash$(ST_CRASH)),$(if $(filter 0,$(OM_HELP)),-nohelp)$(if $(filter 0,$(OM_DBG)),-nodbg))$(PROBE_SUFFIX)
 endif
@@ -205,6 +223,9 @@ else
 endif
 
 VERSION_EXTENSION = v$(VERSION)-$(GIT_VERSION)$(if $(SHARED_SCHEMA),-s)$(if $(filter routed,$(RX)),-routed$(if $(filter 0,$(OM_HELP)),-nh))$(or $(SAVE_VERSION),$(if $(filter l2 l2ram routedram dualram managed,$(RX)),-$(RX)))
+ifdef M4_PROBE
+VERSION_EXTENSION = v$(VERSION)-$(GIT_VERSION)-$(if $(filter link,$(M4_PROBE)),m4link,m4test)
+endif
 FILENAME_EXTENSION = $(if $(SCHEDTEST),schedtest$(if $(ST_NEG),-$(ST_NEG))$(if $(ST_CRASH),-crash$(ST_CRASH))-)$(VERSION_EXTENSION)-$(MACHINE)$(if $(filter compact,$(LAYOUT)),-compact)$(PROBE_SUFFIX)
 
 # Path and file name of the final image. BUILDDIR still holds the intermediate
@@ -349,7 +370,7 @@ SRCS = \
 	sfp.c \
 	dns.c \
 	sessions.c \
-	agent.c \
+	$(if $(filter link,$(M4_PROBE)),agent_m4.c,agent.c) \
 	ntp.c \
 	syslog.c \
 	timer.c \
@@ -390,6 +411,9 @@ endif
 CC_FLAGS += -DCONFIG_RX_NETWORK -DRX_MACHINE='"$(MACHINE)"'
 $(BUILDDIR)/agent.rel $(BUILDDIR)/agent_m4.rel: $(VERSION_HEADER)
 endif
+endif
+ifdef M4_PROBE
+SRCS += crypto/probe.c $(if $(filter record link,$(M4_PROBE)),crypto/record.c)
 endif
 ifdef DIGEST_SUFFIX
 SRCS += crypto/digest.c
@@ -458,7 +482,8 @@ BANKED_SRCS = $(filter-out $(RESIDENT_SRCS),$(SRCS))
 BANKED_OBJS = $(BANKED_SRCS:%.c=$(BUILDDIR)/%.rel)
 RESIDENT_OBJS = $(filter-out $(BANKED_OBJS),$(OBJS))
 ASM_OBJS = $(BUILDDIR)/crtbank.rel $(BUILDDIR)/crc16.rel
-ifndef DIGEST_SUFFIX
+# The ChaCha probe is the only build using both SHA and the assembly.
+ifneq ($(or $(filter chacha record link,$(M4_PROBE)),$(if $(DIGEST_SUFFIX),,1)),)
 ASM_OBJS += $(BUILDDIR)/crypto/chacha_8051.rel
 endif
 # What is linked: every object in SRCS order, a banked one as its placed copy.
@@ -632,11 +657,13 @@ $(OUTPUT): $(BUILDDIR)/rtlplayground.img $(DEFAULT_CFG) $(if $(HELP_BLOB),$(OM_G
 # then the loader, which its upload stages at LDR_STAGE; a board without the
 # loader converts to it at the next boot). For a programmer, use -boot.
 # LOADER=1 builds the loader and -boot for the standard layout (loader layout 1).
+ifndef M4_PROBE
 ifneq ($(or $(LOADER),$(filter compact,$(LAYOUT))),)
 all: $(BUILDDIR)/rtlplayground-boot-$(FILENAME_EXTENSION).bin
 endif
 ifeq ($(LAYOUT),compact)
 all: $(BUILDDIR)/rtlplayground-install-$(FILENAME_EXTENSION).bin
+endif
 endif
 
 LOADER_OBJS = $(BUILDDIR)/loader/loader.rel $(BUILDDIR)/loader/net.rel $(BUILDDIR)/loader/loader_alias.rel $(BUILDDIR)/loader/rtl837x_flash.rel

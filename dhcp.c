@@ -161,16 +161,23 @@ void dhcp_addopt_server_id(void)
 
 static void dhcp_finish(void)
 {
+#ifdef M4_LINK
+	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_PARAMS;
+	DHCP_OPT[dhcp_state.opt_ptr++] = 3;
+#else
 	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_VENDOR_CLASS;
 	DHCP_OPT[dhcp_state.opt_ptr++] = sizeof(RC_VENDOR) - 1;
 	for (uint8_t i = 0; i < sizeof(RC_VENDOR) - 1; i++)
 		DHCP_OPT[dhcp_state.opt_ptr++] = RC_VENDOR[i];
 	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_PARAMS;
 	DHCP_OPT[dhcp_state.opt_ptr++] = 4;
+#endif
 	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_PARAM_SUBNET;
 	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_PARAM_ROUTER;
 	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_PARAM_DNS;
+#ifndef M4_LINK
 	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_VENDOR_INFO;
+#endif
 	DHCP_OPT[dhcp_state.opt_ptr++] = DHCP_END;
 	while (dhcp_state.opt_ptr < 300 - sizeof(struct dhcp_pkt))
 		DHCP_OPT[dhcp_state.opt_ptr++] = 0;
@@ -239,23 +246,30 @@ static uint8_t valid_opts(void)
 	return 0;
 }
 
+#ifndef M4_LINK
 static __xdata uint16_t vendor;
 static __xdata uint8_t vendor_size;
+#endif
 
 static void parse_opts(void)
 {
 	uint16_t i = 3;
+#ifndef M4_LINK
 	vendor = vendor_size = 0;
+#endif
 	while (DHCP_OPT[i] != DHCP_END) {
 		uint8_t type = DHCP_OPT[i++];
 		if (!type)
 			continue;
 		uint8_t len = DHCP_OPT[i++];
 		__xdata uint8_t *v = DHCP_OPT + i;
+#ifndef M4_LINK
 		if (type == DHCP_VENDOR_INFO) {
 			vendor_size = vendor ? 0 : len;
 			vendor = i;
-		} else if (len >= 4) {
+		} else
+#endif
+		if (len >= 4) {
 			switch (type) {
 			case DHCP_SUBNET_MASK: memcpy(dhcp_state.subnet, v, 4); break;
 			case DHCP_ROUTER: memcpy(dhcp_state.router, v, 4); break;
@@ -320,7 +334,9 @@ void parse_dhcp(void)
 		/* Only this ACK supplies lease times, never an earlier offer or ACK. */
 		reset_lease_timing();
 		parse_opts();
+#ifndef M4_LINK
 		controller_hint(DHCP_OPT + vendor, vendor_size);
+#endif
 		print_string("DHCP ACK, our IP is "); dhcp_print_ip(dhcp_state.current_ip);
 		write_char('\n');
 		print_string("DHCP netmask "); dhcp_print_ip(dhcp_state.subnet);
@@ -387,7 +403,9 @@ void dhcp_start(void) __banked
 
 void dhcp_stop(void) __banked
 {
+#ifndef M4_LINK
 	controller_hint(NULL, 0);
+#endif
 	uip_udp_remove(dhcp_state.conn);
 	dhcp_state.state = DHCP_OFF;
 }
