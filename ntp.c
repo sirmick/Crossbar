@@ -25,11 +25,10 @@
 #define NTP_SEND	2
 #define NTP_WAIT	3
 
-extern __xdata uint8_t sfr_data[4];
+extern __xdata uint32_t second_counter;
 
 __xdata struct ntp_state ntp_state;
 __xdata uip_ipaddr_t ntp_ip;
-__xdata uint32_t ntp_now;
 __xdata uint32_t ntp_t;
 __xdata uint16_t ntp_year;
 __xdata uint8_t  ntp_mon, ntp_mday, ntp_hour, ntp_min, ntp_sec, ntp_wday, ntp_mlen;
@@ -38,17 +37,6 @@ __xdata uint8_t  ntp_mon, ntp_mday, ntp_hour, ntp_min, ntp_sec, ntp_wday, ntp_ml
 static __code const uint8_t ntp_mdays[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
 
 static __code const char ntp_default_server[] = "pool.ntp.org";
-
-
-static uint32_t ntp_uptime(void) __reentrant
-{
-	reg_read_m(RTL837X_REG_SEC_COUNTER);
-	((__xdata uint8_t *)&ntp_now)[0] = sfr_data[3];
-	((__xdata uint8_t *)&ntp_now)[1] = sfr_data[2];
-	((__xdata uint8_t *)&ntp_now)[2] = sfr_data[1];
-	((__xdata uint8_t *)&ntp_now)[3] = sfr_data[0];
-	return ntp_now;
-}
 
 
 static uint8_t ntp_divmod(uint8_t d) __reentrant
@@ -138,7 +126,7 @@ static void ntp_connect(__xdata uint8_t *a) __reentrant
 static void ntp_retry(void) __reentrant
 {
 	ntp_state.phase = NTP_IDLE;
-	ntp_state.next = ntp_uptime() + NTP_RETRY;
+	ntp_state.next = second_counter + NTP_RETRY;
 }
 
 
@@ -169,7 +157,7 @@ static void ntp_receive(void) __reentrant
 	((__xdata uint8_t *)&ntp_state.utc)[2] = p[41];
 	((__xdata uint8_t *)&ntp_state.utc)[3] = p[40];
 	ntp_state.utc -= NTP_UNIX_EPOCH;
-	ntp_state.at = ntp_uptime();
+	ntp_state.at = second_counter;
 	ntp_state.stratum = p[1];
 	if (!ntp_state.synced) {
 		ntp_state.synced = 1;
@@ -231,8 +219,7 @@ uint8_t om_get_ntp(uint8_t idx) __banked
 	if (!ntp_state.synced)
 		return OM_OK;
 	N.synced = 1;
-	ntp_uptime();		/* its value is unused: it leaves the uptime in ntp_now */
-	N.last_sync_s = ntp_now - ntp_state.at;
+	N.last_sync_s = second_counter - ntp_state.at;
 	N.time = ntp_state.utc + N.last_sync_s;
 	g_off = ntp_state.offset;
 	g_dst = ntp_state.dst;
@@ -256,7 +243,7 @@ void ntp_callback(uint16_t lport) __banked __reentrant
 	}
 	switch (ntp_state.phase) {
 	case NTP_IDLE:
-		if (ntp_uptime() < ntp_state.next || dns_state.status == DNS_PENDING)
+		if (second_counter < ntp_state.next || dns_state.status == DNS_PENDING)
 			return;
 		memcpy(dns_state.name, ntp_state.server, DNS_NAME_LEN);
 		dns_lookup();

@@ -46,40 +46,13 @@ void static sds_init(void)
 	phy_write_mask(0x1, PHY_MMD30, 0xd, pval);
 
 	if (machine_detected.isN) {
-		uint16_t pval;
-
 		print_string("  N-settings");
-		// Serdes 0 RX PN swap for 64B/66B
-		sds_read(1, 6, 2);
-		pval = SFR_DATA_U16;
-		sds_write_v(1, 6, 2, pval | 0x2000);
-
-		// Serdes 1 RX PN swap for 8B/10B
-		sds_read(1, 0, 0);
-		pval = SFR_DATA_U16;
-		sds_write_v(1, 0, 0, pval | 0x200);
-
-		// Serdes 0 RX PN swap for 64B/66B
-		sds_read(0, 6, 2);
-		pval = SFR_DATA_U16;
-		sds_write_v(0, 6, 2, pval | 0x2000);
-
 		for (uint8_t sds = 0; sds < 2; sds++) {
-			enum sds_type usage = machine.sds_settings[sds].usage;
-			if (usage == SDS_EPHY) {
-				switch (machine.sds_settings[sds].sds_settings_t.ephy.type) {
-					case RTL8224:
-						// RTL8224: Serdes 0 RX PN swap for 64B/66B
-						// We assume that RTL8373N always paired with RTL8224N.
-						// This sds register value is 0x0000 at reset.
-						// So only write to it.
-						RTL8224_SDS_WRITE(0, 6, 2, 0x2000);
-						break;
-					default:
-						break;
+			// Serdes: RX PN swap for 8B/10B
+			sds_modify(sds, 0, 0, 0x0000, 0x200);
 
-				}
-			}
+			// Serdes: RX PN swap for 64B/66B
+			sds_modify(sds, 6, 2, 0x0000, 0x2000);
 		}
 	}
 
@@ -110,11 +83,6 @@ void rtl837x_init(void) __banked
 	sds_init();
 	// Disable all SERDES for configuration
 	REG_SET(RTL837X_REG_SDS_MODES, 0x000037ff);
-
-	// r0a90:000000f3 R0a90-000000fc
-	reg_read_m(RTL837X_CFG_PHY_MDI_REVERSE);
-	sfr_mask_data(0, 0x0f,0x0c);
-	reg_write_m(RTL837X_CFG_PHY_MDI_REVERSE);
 
 	if (machine_detected.isN) {
 		print_string("  TX_POLARITY_SWAP\n");

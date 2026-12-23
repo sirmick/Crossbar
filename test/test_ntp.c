@@ -8,14 +8,7 @@
 #include <stdint.h>
 #include "ntp.c"			/* its statics: ntp_split, the DST rules */
 
-/* the uptime ntp_uptime() reads: RTL837X_REG_SEC_COUNTER, big endian */
-uint8_t sfr_data[4];
-static uint32_t up;
-void reg_read_m(uint16_t reg)
-{
-	(void)reg;
-	sfr_data[0] = up >> 24; sfr_data[1] = up >> 16; sfr_data[2] = up >> 8; sfr_data[3] = up;
-}
+uint32_t second_counter;
 
 /* ntp.c's other edges, never reached here */
 union om_st om_st;
@@ -50,7 +43,7 @@ static void at(uint32_t t, uint32_t d, uint8_t dst, int16_t off)
 	ntp_state.dst = dst;
 	ntp_state.offset = off;
 	ntp_state.stratum = 2;
-	up = 100 + d;
+	second_counter = 100 + d;
 	om_get_ntp(0);
 }
 

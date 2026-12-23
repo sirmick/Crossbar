@@ -12,7 +12,7 @@
 #include "syslog.h"
 #include "dns.h"
 #include "ntp.h"
-#include "sessions.h"
+#include "httpd/sessions.h"
 #include "dhcp.h"
 #include "rtl837x_port.h"
 #include "uip/uip.h"

@@ -7,7 +7,7 @@
 #include <stdint.h>
 #include "rtl837x_common.h"
 #include "con_ring.h"
-#include "sessions.h"
+#include "httpd/sessions.h"
 #include "uip/uip.h"
 #include "om_gen.h"
 

@@ -25,7 +25,7 @@
 #include "httpd/httpd.h"
 #include "flash_job.h"
 #include "uip/uip.h"
-#include "uip/uip_arp.h"
+#include "uip/uip-split.h"
 #include "machine.h"
 #include "timer.h"
 #include "sched.h"
@@ -361,10 +361,8 @@ STEP(net, tick)
 	if (fl_poll) {
 		fl_poll = 0;
 		uip_poll_conn(&uip_conns[0]);
-		if (uip_len > 0) {
-			uip_arp_out();
-			tcpip_output();
-		}
+		if (uip_len > 0)
+			uip_split_output();
 	}
 	if ((int16_t)(sched_now - net_due) >= 0) {
 		handle_tx();

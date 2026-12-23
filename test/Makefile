@@ -14,7 +14,7 @@ SRCROOT  = ..
 CFLAGS   = -std=gnu11 -g -O1 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unknown-pragmas \
            -Wno-pointer-sign \
            -DRTLP_HOST_TEST \
-           -fsanitize=address,undefined -fno-omit-frame-pointer \
+           -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer \
            -include sdcc_shim.h -Istub -I$(SRCROOT) -I$(SRCROOT)/om -I$(SRCROOT)/httpd -I$(SRCROOT)/uip -I$(BUILDDIR)/om
 ifeq ($(findstring clang,$(shell $(CC) --version 2>/dev/null)),)
 CFLAGS  += -Wno-builtin-declaration-mismatch
@@ -61,7 +61,8 @@ TESTS = $(BUILDDIR)/test_cmd_editor \
         $(BUILDDIR)/test_place_banks \
         $(BUILDDIR)/test_check_cross_bank \
         $(BUILDDIR)/test_loader \
-        $(BUILDDIR)/test_igmp
+        $(BUILDDIR)/test_igmp \
+        $(BUILDDIR)/test_uip_split
 
 # The table tests link the register mock and one environment file; stub/
 # stands in for the two headers a firmware build generates.
@@ -187,6 +188,9 @@ $(BUILDDIR)/test_loader: test_loader.c $(SRCROOT)/loader/loader.c $(SRCROOT)/loa
 $(BUILDDIR)/test_igmp: test_igmp.c $(SRCROOT)/rtl837x_igmp.c | $(BUILDDIR)
 	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS)
 
+$(BUILDDIR)/test_uip_split: test_uip_split.c $(SRCROOT)/uip/uip-split.c | $(BUILDDIR)
+	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS)
+
 # httpd/httpd.c and uip/uip.c are compiled UNMODIFIED from the firmware tree;
 # this test carries the environment below them itself.
 # Built for both layouts: /loader differs (a compact board without a loader
@@ -196,7 +200,7 @@ $(BUILDDIR)/test_httpd_tx $(BUILDDIR)/test_httpd_tx_compact: test_httpd_tx.c $(S
 	$(CC) $(CFLAGS) $(filter %.c,$^) -o $@ $(LDFLAGS)
 	$(DEPEND)
 # the login sessions httpd.c calls into
-$(BUILDDIR)/test_httpd_tx $(BUILDDIR)/test_httpd_tx_compact: $(SRCROOT)/sessions.c
+$(BUILDDIR)/test_httpd_tx $(BUILDDIR)/test_httpd_tx_compact: $(SRCROOT)/httpd/sessions.c
 
 # CPU VLAN initialization with full and reduced user-port ranges.
 $(BUILDDIR)/test_cpu_vlan_restricted: CFLAGS += -DMACHINE_MAX_PORT=7

@@ -1930,6 +1930,21 @@ static void scen_agreement_from_alternate(void)
 	check_state(1, 3, "the agreement in an alternate-role BPDU opens it");
 }
 
+static void scen_admin_edge_link_up(void)
+{
+	printf("72. an admin edge port forwards as soon as its link comes up\n");
+	reset_all();
+	stp_pflags[3] |= STP_PF_ADMEDGE;
+	links_set(1 << 3);
+	secs(2);
+	check_state(3, 3, "port 4 forwards within two seconds of link up");
+	links_set(0);
+	secs(2);
+	links_set(1 << 3);
+	secs(2);
+	check_state(3, 3, "and again after the link went away and came back");
+}
+
 static void scen_recent_root(void)
 {
 	struct sim_bpdu r9;
@@ -2653,6 +2668,7 @@ int main(int argc, char **argv)
 	scen_legacy_root_tcn();
 	scen_alternate_agrees();
 	scen_agreement_from_alternate();
+	scen_admin_edge_link_up();
 	scen_recent_root();
 	scen_recent_backup();
 	scen_short_bpdu();

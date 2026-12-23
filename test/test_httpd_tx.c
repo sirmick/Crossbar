@@ -72,6 +72,7 @@ static uint8_t pattern(uint32_t addr)
 
 volatile uint8_t sfr_data[4];
 volatile uint32_t ticks;
+uint32_t second_counter;
 uint8_t cmd_capture;
 uint8_t err_status;
 const uint8_t * const hex = (const uint8_t *)"0123456789abcdef";
@@ -266,8 +267,6 @@ static uint16_t udp_datalen;
 void udp_callbacks(void) { udp_calls++; udp_datalen = uip_datalen(); }
 void tcpip_output(void) { }
 void get_random_32(void) { }
-static uint32_t fake_now;
-void read_reg_timer(uint32_t *tmr) { *tmr = fake_now; }
 
 /* uip-conf.h asks uIP not to define the packet buffer: on the switch it lives
  * at a fixed XDATA address, so the bench provides the storage itself. */
@@ -629,7 +628,7 @@ static void scenario_growing_window(void)
 static void scenario_rexmit_after_shrink(void)
 {
 	uint8_t original[MSS_FULL + 64];
-	int original_len, same = 1;
+	int original_len, early, same = 1;
 
 	session_start(MSS_FULL);
 	request_file(MSS_FULL);
@@ -649,7 +648,9 @@ static void scenario_rexmit_after_shrink(void)
 	memset(&uip_buf[UIP_LLH_LEN + 40], 0xaa, MSS_FULL);
 
 	last_tx_len = 0;
-	run_periodic(UIP_RTO + 2);
+	run_periodic(UIP_RTO * UIP_RTO_PERIODS);
+	early = last_tx_len;
+	run_periodic(2 * UIP_RTO_PERIODS);
 
 	if (last_tx_len != original_len || memcmp(last_tx, original, original_len))
 		same = 0;
@@ -659,6 +660,7 @@ static void scenario_rexmit_after_shrink(void)
 		       original_len, last_tx_len);
 
 	CHECK(original_len > 0, "retransmission: the first segment went out");
+	CHECK(!early, "retransmission: none while UIP_RTO periods have not passed");
 	CHECK(same, "retransmission: the repeat carries the same bytes");
 }
 
@@ -1512,7 +1514,7 @@ static void fill_sessions(void)
 	static const char *const ids[4] = { "0123456789ab", "aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc" };
 	static const uint32_t used[4] = { 50, 10, 60, 70 };
 
-	fake_now = 100;
+	second_counter = 100;
 	for (int i = 0; i < 4; i++) {
 		strcpy(session_id + i * ID_STRIDE, ids[i]);
 		last_session_use[i] = used[i];
@@ -1548,7 +1550,7 @@ static void scenario_login_with_valid_cookie_reuses_its_slot(void)
 	      "login with a valid cookie: its own slot gets the new id");
 	CHECK(others_kept(1, 2, 3),
 	      "login with a valid cookie: nobody else is pushed out");
-	fake_now = 0;
+	second_counter = 0;
 }
 
 static void scenario_login_without_cookie_replaces_least_recently_used(void)
@@ -1569,7 +1571,66 @@ static void scenario_login_without_cookie_replaces_least_recently_used(void)
 	      "login without a cookie: the least recently used slot is taken");
 	CHECK(others_kept(0, 2, 3),
 	      "login without a cookie: the other three stay");
-	fake_now = 0;
+	second_counter = 0;
+}
+
+static int cookie_opens(const char *cookie, const char *stored)
+{
+	char get[256];
+
+	snprintf(get, sizeof(get), "GET " PROTECTED_FILE_NAME " HTTP/1.1\r\nHost: sw\r\n%s\r\n", cookie);
+	session_start(MSS_FULL);
+	strcpy(session_id, stored);
+	last_session_use[0] = second_counter;
+	client_send(TCP_ACK | TCP_PSH, get, (int)strlen(get));
+	return stream_contains("HTTP/1.1 200 OK\r\n") && !stream_contains("Location: login.html\r\n");
+}
+
+/* Only the stored session id opens a protected page, and only while it is
+ * fresh. An empty slot must not match an empty cookie value. */
+static void scenario_session_cookie_must_match(void)
+{
+	static const char post[] =
+		"POST /login HTTP/1.1\r\n"
+		"Content-Length: 8\r\n"
+		"Content-Type: application/x-www-form-urlencoded\r\n"
+		"\r\n"
+		"pwd=4321";
+	static const char get[] =
+		"GET " PROTECTED_FILE_NAME " HTTP/1.1\r\n"
+		"Host: sw\r\n"
+		"Cookie: session=0123456789ab\r\n"
+		"\r\n";
+
+	CHECK(cookie_opens("Cookie: session=0123456789ab\r\n", "0123456789ab"),
+	      "session control: the stored id opens the protected page");
+	CHECK(!cookie_opens("Cookie: session=0123456789ac\r\n", "0123456789ab"),
+	      "session: an id that differs in its last character is refused");
+	CHECK(!cookie_opens("Cookie: session=0123456789a\r\n", "0123456789ab"),
+	      "session: a prefix of the id is refused");
+	CHECK(!cookie_opens("Cookie: session=0123456789abc\r\n", "0123456789ab"),
+	      "session: the id with a character added is refused");
+	CHECK(!cookie_opens("Cookie: session=\r\n", "0123456789ab"),
+	      "session: an empty value is refused");
+	CHECK(!cookie_opens("Cookie: session=\r\n", ""),
+	      "session: an empty value does not match an empty slot");
+	CHECK(!cookie_opens("", "0123456789ab"),
+	      "session: no cookie at all is refused");
+
+	session_timeout = 200;
+	second_counter = 1000;
+	session_start(MSS_FULL);
+	strcpy(session_id, "0123456789ab");
+	last_session_use[0] = 0;
+	client_send(TCP_ACK | TCP_PSH, get, (int)strlen(get));
+	CHECK(stream_contains("Location: login.html\r\n"),
+	      "session: an id that has not been used for longer than the timeout is refused");
+	second_counter = 0;
+
+	login_session_start();
+	client_send(TCP_ACK | TCP_PSH, post, (int)strlen(post));
+	CHECK(!stream_contains("Location: index.html\r\n") && !stream_contains("Set-Cookie"),
+	      "login: a wrong password gets no session");
 }
 
 static void scenario_fragmented_get_without_cookie(void)
@@ -1682,7 +1743,7 @@ static void scenario_upload(const char *name, const char *part_type, int split)
 	session_start(MSS_FULL);
 	strcpy(session_id, "0123456789ab");
 	session_timeout = 200;
-	last_session_use[0] = 0; /* read_reg_timer() returns zero in this bench. */
+	last_session_use[0] = 0; /* second_counter is zero in this bench. */
 	flash_size = 0x100000;
 	flash_written_len = 0;
 	flash_write_bad = 0;
@@ -2504,6 +2565,7 @@ int main(int argc, char **argv)
 
 	scenario_login_with_valid_cookie_reuses_its_slot();
 	scenario_login_without_cookie_replaces_least_recently_used();
+	scenario_session_cookie_must_match();
 
 	printf("\n%s (%d failure%s)\n",
 	       failures ? "BENCH: FAILURES" : "BENCH: ALL PASS",

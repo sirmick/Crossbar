@@ -30,6 +30,7 @@
 #include "uip/uipopt.h"
 #include "uip/uip.h"
 #include "uip/uip_arp.h"
+#include "uip/uip-split.h"
 #include "machine.h"
 #include "phy.h"
 #include "syslog.h"
@@ -101,6 +102,8 @@ __code const uint8_t netmask[] = { 255, 255, 255, 0};
 
 __xdata struct uip_eth_addr uip_ethaddr;
 __xdata uint8_t board_mac[6];		/* the boot's MAC (flash, else from the chip): sys.mac auto */
+
+__xdata uint32_t second_counter;
 
 volatile __xdata uint32_t ticks;
 __xdata uint8_t arp_age_secs;
@@ -852,21 +855,6 @@ void cpy_4(__xdata uint8_t dest[], __xdata uint8_t source[])
 		dest[i] = source[i];
 }
 
-
-void read_reg_timer(__xdata uint32_t * tmr)
-{
-	uint8_t * val = (uint8_t *)tmr;
-	SFR_REG_ADDR_U16 = RTL837X_REG_SEC_COUNTER;
-	SFR_EXEC_GO = SFR_EXEC_READ_REG;
-	do {
-	} while (SFR_EXEC_STATUS != 0);
-	*val++ = SFR_DATA_0;
-	*val++ = SFR_DATA_8;
-	*val++ = SFR_DATA_16;
-	*val = SFR_DATA_24;
-}
-
-
 // Delay for given number of ticks without doing housekeeping
 void delay(uint16_t t)
 {
@@ -964,11 +952,8 @@ void handle_rx(void)
 			if (!management_vlan || management_vlan == rx_packet_vlan) {
 				uip_arp_ipin();
 				uip_input();
-				if (uip_len) {
-					// Add ethernet frame
-					uip_arp_out();
-					tcpip_output();
-				}
+				if (uip_len)
+					uip_split_output();
 			}
 		} else {
 #ifdef RXTXDBG
@@ -987,8 +972,7 @@ void handle_tx(void)
 #ifdef RXTXDBG
 			write_char('.'); print_short(i);
 #endif
-			uip_arp_out();
-			tcpip_output();
+			uip_split_output();
 		}
 	}
 	for(uint8_t i = 0; i < UIP_UDP_CONNS; i++) {
@@ -1050,10 +1034,10 @@ void handle_button(void)
 	if (button_last != button_pressed)
 	{
 		print_string(button_pressed ? "Button pressed\n" : "Button released\n");
-		reg_read_m(RTL837X_REG_SEC_COUNTER);
-		uint8_t diff_sec_counter = sfr_data[3] - button_sec_counter_last;
+		uint8_t curr_sec_counter = second_counter & 0xff;
+		uint8_t diff_sec_counter = curr_sec_counter - button_sec_counter_last;
 		button_last = button_pressed;
-		button_sec_counter_last = sfr_data[3];
+		button_sec_counter_last = curr_sec_counter;
 
 		if (!button_pressed)
 		{
@@ -1113,7 +1097,6 @@ void check_links(void)
 			} else {
 				new = linkbits_p89;
 				old = linkbits_last_p89;
-				linkbits_last_p89 = linkbits_p89;
 			}
 			if (port & 1) {
 				new = (new << 4) | (new >> 4);
@@ -1148,6 +1131,7 @@ void check_links(void)
 			}
 		}
 		cpy_4(linkbits_last, sfr_data);
+		linkbits_last_p89 = linkbits_p89;
 
 		for (uint8_t sds = 0; sds < 2; sds++) {
 			if (change_sds[sds] != SDS_OFF)
@@ -1161,37 +1145,14 @@ void check_links(void)
 /* The main loop's phases, run by the firmware's tasks (tasks.c)
  * at the old loop's cadence. Resident, as the loop was. */
 
-/* Once a second: the uptime register, the loader confirm, the button, a
+/* Once a second: the uptime counter, the loader confirm, the button, a
  * link check (link_irq, as the old loop), the ARP timer */
 void house_second(void)
 {
 	if (!loader_confirmed && ticks > (uint32_t)LDR_CONFIRM_S * SYS_TICK_HZ) {
 		loader_confirmed = loader_confirm();
 	}
-	reg_read_m(RTL837X_REG_SEC_COUNTER);
-	uint8_t v = sfr_data[3];
-#ifdef DEBUG
-	print_string("  Tick counter: "); print_long(ticks); write_char('\n');
-#endif
-	v++;
-	sfr_data[3] = v;
-	if (!v) {
-		v = sfr_data[2];
-		v++;
-		sfr_data[2] = v;
-		if (!v) {
-			v = sfr_data[1];
-			v++;
-			sfr_data[1] = v;
-			if (!v) {
-				v = sfr_data[0];
-				v++;
-				sfr_data[0] = v;
-			}
-		}
-	}
-	reg_write_m(RTL837X_REG_SEC_COUNTER);
-	reg_read_m(RTL837X_REG_SEC_COUNTER);
+	second_counter++;
 
 	// Check for button presses once a second
 	handle_button();
@@ -1203,7 +1164,7 @@ void house_second(void)
 	}
 
 #ifdef DEBUG
-	print_sfr_data();
+	print_long(second_counter);
 	write_char('\n');
 #endif
 }
@@ -1504,9 +1465,8 @@ static void firmware_init(void)
 	if (machine.isRTL8373 != machine_detected.isRTL8373) {
 		print_string("INCORRECT MACHINE!");
 	}
-	if (machine_detected.isRTL8373) {
-		rtl8224_enable();  // Power on the RTL8224
-	}
+
+	hardware_reset_external_phys();
 
 	// Print SW version
 	print_sw_version();
@@ -1553,8 +1513,6 @@ static void firmware_init(void)
 
 	REG_SET(RTL837X_PIN_MUX_2, 0x0); // Disable pins for ACL
 	init_smi();
-	if (machine_detected.isRTL8373)
-		rtl8224_wait_ready();
 
 	rtl8373_revision();
 
@@ -1577,23 +1535,6 @@ static void firmware_init(void)
 	ntp_init();
 	controller_init();
 
-#ifdef DEBUG
-	// This register seems to work on the RTL8373 only if also the SDS
-	// Is correctly configured. Therefore, we can test it, here...
-	// Reset seconds counter
-	print_string("\nTIMER-TEST: \n");
-	REG_SET(RTL837X_REG_SEC_COUNTER, 0x0);
-	delay(100);
-	print_reg(RTL837X_REG_SEC_COUNTER); write_char(' ');
-	REG_SET(RTL837X_REG_SEC_COUNTER, 0x1);
-	delay(100);
-	print_reg(RTL837X_REG_SEC_COUNTER);
-	REG_SET(RTL837X_REG_SEC_COUNTER, 0x2); write_char(' ');
-	delay(100);
-	print_reg(RTL837X_REG_SEC_COUNTER);
-	REG_SET(RTL837X_REG_SEC_COUNTER, 0x3); write_char(' ');
-	print_reg(RTL837X_REG_SEC_COUNTER);
-#endif
 	stp_enabled = 0;
 	stp_defaults();		/* 802.1D/w default config before any "stp ..." replay */
 	lacpEnabled = 0;

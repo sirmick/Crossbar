@@ -102,14 +102,13 @@ typedef unsigned short uip_stats_t;
  * single connection slot it would hold the web UI until the next power
  * cycle, so it is aged out instead.
  *
- * uip_periodic() runs from idle() once per system tick; interrupt
- * wake-ups only add sweeps, so the timeout can fire early but never
- * late.
+ * The scheduler runs uip_periodic() at most once per 5 ms tick.
  *
  * \hideinitializer
  */
 #define UIP_CONF_IDLE_PERIODS 200
 #define UIP_CONF_IDLE_TIMEOUT 30
+#define UIP_CONF_RTO_PERIODS 10
 
 /**
  * Maximum number of listening TCP ports. TODO: increase this!

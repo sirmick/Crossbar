@@ -8,6 +8,20 @@ Note during opening the device: there might be a hidden 5th screw on the back
 of the device just above the big label, might be covered by a QC sticker.
 
 ### Brands
+* Davuaz Da-K6402W
+
+  <img src="photos/PCB-K0402W-V3.0/Davuaz_Da-K6402W.jpg" width="400" />
+
+* FOXNEO FNS-1200 (non-PoE; different PCB from the FNS-1200P)
+
+  On the tested FNS-1200, the front-panel selector in the **VLAN** position
+  boots RTLPlayground when it is installed on that side. In the other position,
+  the switch continued forwarding traffic and the RTLPlayground web UI was
+  unavailable.
+
+  <img src="photos/PCB-K0402W-V3.0/FOXNEO_FNS-1200_label.jpg" width="400" />
+
+  <img src="photos/PCB-K0402W-V3.0/FOXNEO_FNS-1200_flash.jpg" width="400" />
 
 * Hisource Hi-K0402WS
 
@@ -29,7 +43,8 @@ of the device just above the big label, might be covered by a QC sticker.
 
 ### Programming
 
-Using SPI clamp in-board is the only method for initial installation.
+Installation requires the SPI clamp, see
+[flashing the ROM directly](../../README.md#5-flashing-the-rom-directly-hardware-way-but-also-only-way-to-rescue).
 
 The board has two flash chips `BY25Q16BS` with 16M-bit size. The front switch, switches between the two flash chips.
 These can be programed independently by using said switch - so it is e.g. possible to run the original and new firmware in parallel.

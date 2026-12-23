@@ -28,6 +28,7 @@ extern __code const struct machine machine;
 extern __xdata struct machine_runtime machine_detected;
 extern __xdata struct uip_eth_addr uip_ethaddr;
 extern __xdata uint8_t sfr_data[4];
+extern __xdata uint32_t second_counter;
 extern __xdata uint32_t flash_size;
 extern __xdata uint8_t board_mac[6];	/* rtlplayground.c: the boot's, sys.mac auto */
 extern __xdata uint16_t management_vlan;
@@ -51,7 +52,6 @@ static __xdata uint16_t v;
 static __xdata uint8_t * __xdata dp;
 
 #define S	om_st.sys
-#define UP	((__xdata uint8_t *)&om_st.sys.uptime_s)
 
 /* sys.hostname: one word (DHCP option 12, LLDP's system name) */
 uint8_t om_check_sys(uint8_t idx) __banked
@@ -138,11 +138,7 @@ uint8_t om_get_sys(uint8_t idx) __banked
 	if (OM_TEN_G(MAC_SDS1))
 		S.ports_10g |= 1 << MAC_SDS1;
 	S.image_size = IMAGE_SIZE;
-	reg_read_m(RTL837X_REG_SEC_COUNTER);	/* big endian, into little */
-	UP[0] = sfr_data[3];
-	UP[1] = sfr_data[2];
-	UP[2] = sfr_data[1];
-	UP[3] = sfr_data[0];
+	S.uptime_s = second_counter;
 	dp = (__xdata uint8_t *)S.mac;	/* aa:bb:cc:dd:ee:ff */
 	for (b = 0; b < 6; b++) {
 		l = uip_ethaddr.addr[b];

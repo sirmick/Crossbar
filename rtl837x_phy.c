@@ -14,6 +14,7 @@
 #include "rtl837x_sfr.h"
 #include "rtl837x_regs.h"
 #include "rtl837x_phy.h"
+#include "rtl837x_pins.h"
 #include "phy.h"
 #include "machine.h"
 #include "timer.h"
@@ -57,6 +58,29 @@ __code const uint16_t rtl8224_sds0_setttings[42] = {
 	0xc45c, 0xc18c,
 	0, 0
 };
+
+// Reset all external phys when a reset_pin is assigned.
+void hardware_reset_external_phys(void) __banked
+{
+	for (uint8_t sds = 0; sds < 2; sds++) {
+		if (machine.sds_settings[sds].usage == SDS_EPHY) {
+			uint8_t reset = machine.sds_settings[sds].sds_settings_t.ephy.reset_pin;
+			if (reset != GPIO_NA) {
+				print_string("Reset ext phy attached to serdes: "); print_byte(sds); write_char('\n');
+				// Make pin output and value low.
+				gpio_output_setup(reset, 0);
+				delay(4);
+				// Set reset high
+				gpio_output(reset, 1);
+			}
+		}
+    }
+
+	// We assume that RTL8373 is always paired with RTL8224.
+	// Timestamp reset-time-window, in this reset-time-window, PHY should become accessible again.
+	if (machine_detected.isRTL8373)
+		timer_set(&rtl8224_release, RTL8224_RELEASE_TICKS);
+}
 
 void rtl8224_phy_enable(void) __banked
 {
@@ -167,13 +191,6 @@ void phy_config(uint8_t phy) __banked
 	print_byte(SFR_DATA_8);
 	print_byte(SFR_DATA_0);
 
-	// TODO: Why this is needed, without this reset the led is blinking fast and not real-link
-	// Only needed called once.
-	// Reset SERDES register
-	phy_write(phy, PHY_MMD30, 0x758b, 0x0001);
-	delay(20);
-	phy_write(phy, PHY_MMD30, 0x758b, 0x0005);
-
 	delay(20);
 	// PHY configuration: External 8221B?
 	//	p081e.75f3:ffff P000100.1e0075f3:fffe
@@ -227,29 +244,42 @@ void phy_config(uint8_t phy) __banked
 }
 
 
-void rtl8224_wait_ready(void) __banked
-{
-	do {
-		rtl8224_read_reg_u16(RTL837X_REG_CHIP_ID + 1);
-		if (SFR_DATA_U16 == 0x8224)
-			return;
-	} while (!timer_expired(&rtl8224_release));
-	print_string("\r\nRTL8224 not responding\r\n");
-}
-
 void phy_config_8224(void) __banked
 {
 	uint16_t pval;
 	uint16_t tries;
+
 	print_string("\r\nphy_config_8224 called\r\nRTL8224 ID: ");
 
-	// Print RTL8224 chip id
-	rtl8224_read_reg_u16(RTL837X_REG_CHIP_ID + 1);
+	// Tries to access the PHY after a hardware reset and readout the PHYID.
+	// PHY should be accessible within the reset-time-window.
+	// Errors out when time-window passed, or PHYID is wrong after the time-window.
+	while(1) {
+		rtl8224_read_reg_u16(RTL837X_REG_CHIP_ID + 1);
+		if (SFR_DATA_U16 == 0x8224)
+			break;
+		if (timer_expired(&rtl8224_release)) {
+			if (SFR_DATA_U16 == 0xFFFF) {
+				print_string("\r\nRTL8224 not responding\r\n");
+			} else {
+				print_short(SFR_DATA_U16);
+				print_string("\r\nInvalid RTL8224 PHY ID!\r\n");
+			}
+			return;
+		}
+	}
 	print_short(SFR_DATA_U16);
 	rtl8224_read_reg_u16(RTL837X_REG_CHIP_ID);
 	print_byte(SFR_DATA_U16 >> 8);
 	print_byte(SFR_DATA_U16);
 	write_char('\n');
+
+	if (machine_detected.isN) {
+		// RTL8224: Serdes 0 RX PN swap for 64B/66B
+		// We assume that RTL8373N always paired with RTL8224N.
+		// This sds register value is 0x0000 at reset, so only write to it.
+		RTL8224_SDS_WRITE(0, 6, 2, 0x2000);
+	}
 
 	// p001e.7b20:0bff R02f8-00000bff R02f4-00000bed P000001.1e007b20:0bed
 	phy_read(RTL8224_PHY_ID, PHY_MMD30, 0x7b20);

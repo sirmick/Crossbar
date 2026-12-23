@@ -74,6 +74,7 @@ uint16_t slen;
 uint16_t management_vlan = 1;
 uint16_t cont_len;
 uint32_t cont_addr;
+uint32_t second_counter;
 uint8_t  sfp_pins_last = 0xff;
 uint8_t  sfp_options[2];
 char     sfp_module_vendor[2][17];

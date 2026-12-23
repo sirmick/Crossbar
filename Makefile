@@ -369,7 +369,7 @@ SRCS = \
 	boot.c \
 	sfp.c \
 	dns.c \
-	sessions.c \
+	httpd/sessions.c \
 	$(if $(filter link,$(M4_PROBE)),agent_m4.c,agent.c) \
 	ntp.c \
 	syslog.c \

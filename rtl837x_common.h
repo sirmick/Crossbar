@@ -197,7 +197,6 @@ extern __xdata uint8_t ctl_buf[CTL_BUF_SIZE];
 extern __xdata uint16_t ctl_len;
 void ctl_output(void) __banked;
 void get_random_32(void);
-void read_reg_timer(__xdata uint32_t * tmr);
 bool gpio_pin_test(uint8_t pin);
 void set_sys_led_state(uint8_t state);
 void sds_read(uint8_t sds_id, uint8_t page, uint8_t reg);

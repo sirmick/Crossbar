@@ -18,7 +18,7 @@
 #include "rtl837x_trap.h"
 #include "rtl837x_cabletest.h"
 #include "dhcp.h"
-#include "sessions.h"
+#include "httpd/sessions.h"
 #include "dns.h"
 #include "ntp.h"
 #include "uip/uip.h"
