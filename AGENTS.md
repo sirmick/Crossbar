@@ -4,6 +4,38 @@ RTLPlayground runs on RTL8372 and RTL8373 switches. The Linux controller
 manages switches the operator owns and explicitly enrolls. Forwarding,
 local management and recovery must work with the controller offline.
 
+## One project, three repositories
+
+`RTLPlayground`, `rtlpg-tests` and `ovs-rtlpg` are one development system with
+separate Git histories. Prefer sibling checkouts with those names. Firmware,
+controller and their unit tests live here; observable firmware and topology
+regressions live in `rtlpg-tests`; chip/CPU models and model tests live in
+`ovs-rtlpg`. Read each affected repository's `AGENTS.md` before changing its
+contract. A change is not complete merely because this repository passes.
+
+Develop against simulation first:
+
+1. State the observable result and reproduce the problem at the smallest useful
+   layer. Add or adapt the regression before the fix where possible; show it
+   fails on the baseline and passes on the candidate, or explain the limitation.
+2. Record all three revisions and local diffs, the patched toolchain, board JSON,
+   build profile/flags and exact image/map paths. Keep application, boot image
+   and map from the same build. Automatic newest-file selection and moving
+   companion branches are conveniences, not a reproducible test result.
+3. Fix the responsible layer. A simulator change needs independent evidence of
+   chip behaviour and its own regression; do not change model and expectations
+   together just to make new firmware pass. When both change, distinguish the
+   combinations actually tested and recheck supported older firmware.
+4. Run the affected simulator and firmware tiers, then the relevant integration
+   gates below. Exercise allowed and blocked forwarding paths through OVS.
+   For loader/layout changes include actual supported flash geometries and old
+   configurations, not just the default board; the missed 4 MiB variant once
+   passed the old matrix and failed in the field. Check identity/configuration
+   preservation and the next boot, not only acceptance of an upload.
+5. Report passes, failures, skips and untested cases for the three-repo revision
+   set. Keep a cross-repo fix linked in its commits/handoff. Simulation earns a
+   hardware acceptance candidate, not permission to flash it.
+
 ## Working here
 
 - Check the branch, worktree and diff before editing. Preserve unrelated work.
@@ -20,6 +52,8 @@ local management and recovery must work with the controller offline.
 - Keep secrets out of arguments, logs, commits and reports. Use synthetic
   credentials. Review outgoing diffs and commit messages for private paths,
   bench identifiers, dumps and Wash artifacts.
+  Vendor PoE images and unit-specific flash dumps belong in private storage,
+  never the public fork or the public simulator/test histories.
 
 ## Deployment and recovery
 
