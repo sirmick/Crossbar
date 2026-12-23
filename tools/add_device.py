@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Interactive helper to add a new device to RTLPlayground.
+"""Interactive helper to add a new device to Crossbar OS.
 
 Implements the workflow of doc/adding-a-device.md: it derives the device
 names from the PCB silkscreen identifier, checks whether the PCB is already
@@ -532,7 +532,7 @@ def report(created, mdl, pcb_doc_name, doc_target, new_device=False, photo_dir=N
 
 def main():
     parser = argparse.ArgumentParser(
-        description='Interactive helper to add a new device to RTLPlayground.')
+        description='Interactive helper to add a new device to Crossbar OS.')
     parser.add_argument('-p', '--pcb', metavar='PCB_IDENTIFIER',
                         help='PCB silkscreen identifier (prompted if missing)')
     parser.add_argument('-v', '--vendor', metavar='VENDOR',

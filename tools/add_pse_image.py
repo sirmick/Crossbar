@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Add an RTL8238B PSE image to a built RTLPlayground firmware image.
+"""Add an RTL8238B PSE image to a built Crossbar OS firmware image.
 
     tools/add_pse_image.py FIRMWARE.bin IMAGE0 IMAGE1 OUTPUT.bin
 

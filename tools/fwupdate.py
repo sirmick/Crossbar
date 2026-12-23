@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Update an RTLPlayground switch over its web API.
+"""Update a Crossbar OS switch over its web API.
 
 The web UI logs in with a form POST to /login (field ``pwd``), keeps the
 ``session`` cookie from the reply, and posts the image as the ``uploadedfile``
@@ -7,7 +7,7 @@ part of a multipart/form-data request to /upload.  This tool performs the same
 exchange, checks the image locally before sending it, prints the switch's
 verdict, and waits for the switch to reboot and answer again.
 
-The image is an RTLPlayground build, not the OEM upgrade image: the 512 KiB
+The image is a Crossbar OS build, not the OEM upgrade image: the 512 KiB
 standard image (output/rtlplayground_*.bin), or for LAYOUT=compact the
 install image (rtlplayground-install-*.bin: the application, then the
 loader) or the application alone.  The switch only accepts an image whose
@@ -61,7 +61,7 @@ Usage:
 
 Exit status:
     0  image accepted (and, unless --no-wait, the switch came back)
-    1  the local image is not a valid RTLPlayground image
+    1  the local image is not a valid Crossbar OS image
     2  login failed
     3  the switch rejected the upload
     4  transfer, reboot or health read failed
@@ -145,7 +145,7 @@ def load_image(path):
         if data[at:at + len(IMAGE_MAGIC)] != IMAGE_MAGIC:
             raise Failure(
                 f"{path}: missing bank header / LJMP magic at {at:#x}: not "
-                "an RTLPlayground firmware image", 1)
+                "a Crossbar OS firmware image", 1)
         crc = crc16(data[at:at + n])
         if crc != IMAGE_CRC:
             raise Failure(
@@ -941,12 +941,12 @@ def plan_only(args):
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(
-        description="Update RTLPlayground switch firmware via its web API.",
-        epilog="The image is the 512 KiB RTLPlayground build "
+        description="Update Crossbar OS switch firmware via its web API.",
+        epilog="The image is the 512 KiB Crossbar OS build "
                "(output/rtlplayground_*.bin), not the OEM upgrade image. "
                "The password can also be set in RTLP_PASSWORD.")
     parser.add_argument("image", nargs="?",
-                        help="RTLPlayground firmware image (.bin); with --check, "
+                        help="Crossbar OS firmware image (.bin); with --check, "
                              "the single positional is the host")
     parser.add_argument(
         "host", nargs="?", default=None,

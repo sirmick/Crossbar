@@ -1,5 +1,5 @@
 [Unit]
-Description=RTLPlayground controller (isolated bench)
+Description=Crossbar Controller (isolated bench)
 After=network.target
 
 [Service]

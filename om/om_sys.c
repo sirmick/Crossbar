@@ -103,7 +103,7 @@ uint8_t om_derive_sys(uint8_t idx) __banked
 
 void print_sw_version(void) __banked
 {
-	print_string("Software version: ");
+	print_string("Crossbar OS\nSoftware version: ");
 	print_string(s_version);
 	print_string("\nBuild date: ");
 	print_string(s_date);

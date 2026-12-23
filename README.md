@@ -1,21 +1,24 @@
-# RTLPlayground
-A Playground for Firmware development for advanced user of RTL8372/RTL8373 based 2.5GBit Switches.
+# Crossbar
 
-> **This is an experimental fork** ([sirmick/RTLPlayground](https://github.com/sirmick/RTLPlayground))
-> of [logicog/RTLPlayground](https://github.com/logicog/RTLPlayground). It is three large
-> changes, each built on the one before and each breaking what came before it:
+Crossbar OS is experimental firmware for 2.5 GbE switches based on the
+Realtek RTL8372 and RTL8373. It started as a fork of
+[RTLPlayground firmware](https://github.com/RTLPlayground/firmware).
+
+**`main` is the only maintained branch.** It combines the compact flash layout,
+cooperative scheduler, object model and [Crossbar Controller](controller/README.md).
+The optional Linux controller manages enrolled switches. Forwarding and local
+management continue when the controller is offline.
+
+The rename preserves existing hostnames and controller settings. For
+compatibility, builds still use `rtlplayground-*.bin`, DHCP option 60 still
+identifies the switch as `RTLPlayground`, and the controller daemon is `rtlpgd`.
+
+> **Before flashing**, check the installation steps below and keep a flash programmer
+> handy. The flash layout, update process, CLI, saved configuration and web API
+> differ from upstream.
 >
-> | Branch | Adds | Breaks |
-> |---|---|---|
-> | [`compact-layout`](https://github.com/sirmick/RTLPlayground/tree/compact-layout) | a 232 KiB flash layout, the loader on every switch, automatic bank placement | the flash layout and the update path |
-> | [`feat/sched`](https://github.com/sirmick/RTLPlayground/tree/feat/sched) | a cooperative scheduler in place of the main loop | how firmware code is written: every task is a step |
-> | [`main`](https://github.com/sirmick/RTLPlayground/tree/main) | one object model for the CLI, the config, the web UI and the API | every CLI command, the saved config format, the web API |
->
-> **You are on `main`.** Keep a flash programmer at hand for any switch you put it on.
-> The intent is to bring the pieces back upstream once they have proven themselves.
->
-> ### 1. Compact layout, the loader, automatic bank placement (`compact-layout`)
->
+> ### 1. Compact layout, the loader, automatic bank placement
+
 > **Why:** a 512 KiB switch couldn't be updated through the web UI, a failed update needed a
 > flash programmer, and every code change meant moving files between code banks by hand.
 > Now:
@@ -81,7 +84,7 @@ A Playground for Firmware development for advanced user of RTL8372/RTL8373 based
 > hang a switch until a power cycle. The cause isn't known. Installs and the loader conversion
 > reset late in the boot, where it has never happened.
 
-> ### 2. The cooperative scheduler (`feat/sched`, on `compact-layout`)
+> ### 2. The cooperative scheduler
 >
 > **Why:** the firmware was one loop that called every piece of work in turn, each to the
 > end. Any long piece stalled the rest: a 1000-entry `l2` dump held the loop for 3.2 s, a
@@ -120,10 +123,10 @@ A Playground for Firmware development for advanced user of RTL8372/RTL8373 based
 > examples, the rules, the common mistakes. The design, the measurements and the bench runs
 > are in [doc/sched/](doc/sched/README.md).
 
-> ### 3. The object model: one CLI, config, API and web UI (`main`)
+> ### 3. The object model: one CLI, config, API and web UI
 >
-> Built on the two above: the object model runs as scheduler steps (`feat/sched`) and its
-> saved config lives in the compact layout's config sector (`compact-layout`).
+> The object model runs as scheduler steps and saves settings in the compact layout’s
+> configuration sector.
 >
 > **Why:** every setting was handled several times over: a console command and its parser, a
 > line in the saved text config, a JSON page for the web, the web UI's own decoding and
@@ -307,7 +310,7 @@ selects the matching entry in `machine/machines.json` (see
 
 </details>
 
-## (1) Compiling for direct chip flashing AND upgrading an existing RTLPlayground running device
+## (1) Building Crossbar OS for direct flashing or a firmware upgrade
 
 Pass the machine that matches your device, for example:
 ```
@@ -369,7 +372,7 @@ Now, building the firmware image should work.
 
 Note, that the image generated ends in .bin, not .img, in order to make IMSProg happy.
 
-image location is stored in `RTLPlayground/output/rtlplayground_version_machine.bin`
+image location is stored in `output/rtlplayground_version_machine.bin`
 for example
 ```
 rtlplayground-v0.1.0-12c98ba-dirty-LIANGUO_ZX_SWTGW215AS.bin
@@ -377,7 +380,7 @@ rtlplayground-v0.1.0-12c98ba-dirty-LIANGUO_ZX_SWTGW215AS.bin
 
 > [!CAUTION]
 > This image can be flashed directly to the chip OR through the firmware update/upgrade
-> interface of RTLPlayground interface
+> interface of a compatible switch.
 
 ## (2) Compiling for OEM running device with management options (web upgrade)
 
@@ -390,18 +393,18 @@ Then
 cd installer
 make 
 ```
-image location is stored in  `RTLPlayground/installer/output/rtlplayground_oem_upgrade.bin`
+image location is stored in  `installer/output/rtlplayground_oem_upgrade.bin`
 
 > [!CAUTION]
 > This image must ONLY be used for original OEM firmware web interface firmware upgrade.
-> You do not need this image if you are already on RTLplayground firmware.
+> You do not need this image if you are already running Crossbar OS or RTLPlayground.
 > Unless you go back to the original OEM firmware, you would only flash this specific firmware
-> only once. Future upgrades of RTLPlayground will only need to follow (1)
+> only once. Future upgrades of Crossbar OS will only need to follow (1)
 
 example of compilation console output
 
 ```
-RTLPlayground/installer$ make
+installer$ make
 mkdir -p output
 gcc updatebuilder.c -o output/updatebuilder
 ../toolchain/sdcc-3390765201/bin/sdas8051 -plosgff -o output/crtstart.rel crtstart.asm
@@ -425,7 +428,7 @@ ghidra see this information about [Ghidra images](doc/ghidra.md).
 
 ## (4) Installation through the Web interface (software way)
 
-Managed switches (OEM firmware of RTLplayground firmware) can be upgraded via the web interface.
+Managed switches with compatible OEM firmware, RTLPlayground or Crossbar OS can be upgraded via the web interface.
 Unmanaged switch cannot be flashed this way (see 5).
 
 Go to "Firmware update" tab, select the correct file.
@@ -437,12 +440,13 @@ Go to "Firmware update" tab, select the correct file.
 > image from then on. A standard-layout switch moves to compact with one upload of a bridge image
 > (`tools/bridge_image.py`).
 >
-> If your device already runs RTLPlayground, you must upload the binary file /RTLPlayground/output/rtlplayground_Version_Machine.bin
-> If your device is OEM, you must upload the binary file /RTLPlayground/installer/output/rtlplayground_oem_upgrade.bin
+> For a standard-layout update on a compatible switch, use the matching
+> `rtlplayground-v*.bin`. For compact builds, follow the install image instructions above.
+> Only use `installer/output/rtlplayground_oem_upgrade.bin` with compatible OEM firmware.
 
 > [!CAUTION]
 > Check one more time that your device matches the machine type before flashing.
-> Be sure you have a backup of the original firmware before diving in RTLPlayground.
+> Be sure you have a backup of the original firmware before installing Crossbar OS.
 
 Many stock firmwares offer no way to download their own image. If yours does
 not and the vendor does not publish one, the only backup is a dump taken with
@@ -459,7 +463,7 @@ This is also the only way to unbrick your device if something went wrong.
 > [!IMPORTANT]
 > You need a SOIC-8 clip to flash the ROM chip directly onboard.
 > Alternatively you can de-solder the flash chip and install a SOIC adapter).
-> For flashing the chip directly, you must use the binary file /RTLPlayground/output/rtlplayground_Version_Machine.bin
+> For flashing the chip directly, you must use the binary file output/rtlplayground_Version_Machine.bin
 > (on this branch with `LAYOUT=compact`: `rtlplayground-boot-*.bin`, which includes the loader).
 
 > [!CAUTION]

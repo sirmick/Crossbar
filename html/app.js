@@ -349,7 +349,7 @@ var LANG = {
         fw_size_err: "size is {n}: expected {w} (application), {w} + 16384 (install image) or 16384 (loader)",
         fw_magic_err: "missing bank header / LJMP magic: not a firmware image",
         fw_crc_err: "CRC16 check failed: corrupt image",
-        fw_valid: "valid RTLPlayground image (size, magic and CRC16 OK)",
+        fw_valid: "valid Crossbar OS image (size, magic and CRC16 OK)",
         fw_ldr_valid: "valid loader image (size, magic and CRC16 OK)",
         fw_md_valid: "valid machine data (this switch's PoE firmware, CRC16 OK)",
         fw_md_d: "It is written in place and used from the next boot; nothing else on the switch changes.",
@@ -620,7 +620,7 @@ var LANG = {
         fw_size_err: "サイズが {n} です。{w} または 16384 (16 KiB のローダー) が必要です",
         fw_magic_err: "バンクヘッダ / LJMP マジックがありません: ファームウェアイメージではありません",
         fw_crc_err: "CRC16 検証に失敗しました: イメージが破損しています",
-        fw_valid: "有効な RTLPlayground イメージです (サイズ、マジック、CRC16 OK)",
+        fw_valid: "有効な Crossbar OS イメージです (サイズ、マジック、CRC16 OK)",
         fw_ldr_valid: "有効なローダーイメージです (サイズ、マジック、CRC16 OK)",
         fw_md_valid: "有効なマシンデータです (このスイッチの PoE ファームウェア、CRC16 OK)",
         fw_md_d: "その場で書き込まれ、次回の起動から使われます。スイッチの他の部分は変わりません。",
@@ -958,7 +958,7 @@ var LANG = {
         fw_size_err: "大小为 {n}，应为 {w} 或 16384 (16 KiB 加载程序)",
         fw_magic_err: "缺少 bank 头 / LJMP 魔数: 不是固件镜像",
         fw_crc_err: "CRC16 校验失败: 镜像已损坏",
-        fw_valid: "有效的 RTLPlayground 镜像 (大小、魔数和 CRC16 正确)",
+        fw_valid: "有效的 Crossbar OS 镜像 (大小、魔数和 CRC16 正确)",
         fw_ldr_valid: "有效的加载程序镜像 (大小、魔数和 CRC16 正确)",
         fw_md_valid: "有效的机器数据 (本交换机的 PoE 固件，CRC16 正确)",
         fw_md_d: "它将被直接写入，并从下次启动起生效；交换机的其他部分不变。",
@@ -1238,7 +1238,7 @@ var LANG = {
         fw_size_err: "el tamaño es {n}, se esperaban {w} o 16384 (cargador de 16 KiB)",
         fw_magic_err: "falta la cabecera de banco / magia LJMP: no es una imagen de firmware",
         fw_crc_err: "comprobación CRC16 fallida: imagen corrupta",
-        fw_valid: "imagen de RTLPlayground válida (tamaño, magia y CRC16 correctos)",
+        fw_valid: "imagen de Crossbar OS válida (tamaño, magia y CRC16 correctos)",
         fw_ldr_valid: "imagen de cargador válida (tamaño, magia y CRC16 correctos)",
         fw_md_valid: "datos de máquina válidos (firmware PoE de este switch, CRC16 correcto)",
         fw_md_d: "Se escriben en su sitio y se usan desde el próximo arranque; nada más cambia en el switch.",
@@ -1628,7 +1628,7 @@ var LANG = {
         fw_size_err: "la taille est {n} alors que nous attendons {w} ou 16384 (chargeur de 16 KiB)",
         fw_magic_err: "Entête de banque de donnée manquant / contrôle LJMP: ce n'est pas une image de micro logiciel",
         fw_crc_err: "Somme de contrôle erronée: image corrompue",
-        fw_valid: "Image RTLPlayground valide (taille, LJMP et somme de contrôle OK)",
+        fw_valid: "Image Crossbar OS valide (taille, LJMP et somme de contrôle OK)",
         fw_ldr_valid: "image de chargeur valide (taille, LJMP et somme de contrôle OK)",
         fw_md_valid: "données machine valides (micrologiciel PoE de ce commutateur, CRC16 OK)",
         fw_md_d: "Elles sont écrites sur place et utilisées dès le prochain démarrage ; rien d'autre ne change sur le commutateur.",
@@ -1969,7 +1969,7 @@ var LANG = {
         fw_size_err: "Grösse ist {n}, erwartet {w} oder 16384 (16-KiB-Loader)",
         fw_magic_err: "Bank-Header / LJMP-Kennung fehlt: kein Firmware-Image",
         fw_crc_err: "CRC16-Prüfung fehlgeschlagen: Image beschädigt",
-        fw_valid: "gültiges RTLPlayground-Image (Grösse, Kennung und CRC16 in Ordnung)",
+        fw_valid: "gültiges Crossbar OS-Image (Grösse, Kennung und CRC16 in Ordnung)",
         fw_ldr_valid: "gültiges Loader-Image (Grösse, Kennung und CRC16 in Ordnung)",
         fw_md_valid: "gültige Maschinendaten (PoE-Firmware dieses Switches, CRC16 in Ordnung)",
         fw_md_d: "Sie werden an Ort und Stelle geschrieben und ab dem nächsten Start verwendet; sonst ändert sich am Switch nichts.",
@@ -3347,7 +3347,7 @@ function renderInfo() {
             text: String(r[1])
         })]));
     });
-    if (y.version) $("fver").textContent = "RTLPlayground " + y.version;
+    if (y.version) $("fver").textContent = "Crossbar OS " + y.version;
 }
 
 /* state.sys and state.sys.reset into S.sys, state.loader into S.loader */
@@ -3368,7 +3368,8 @@ function hostLoad() {
     return stObj("sys").then(function(o) {
         S.host = o.hostname || "";
         if (S.host) {
-            $("brandname").textContent = $("brandname").title = document.title = S.host;
+            $("brandname").textContent = $("brandname").title = S.host;
+            document.title = S.host + " – Crossbar OS";
             try {
                 localStorage.setItem("rtl_host", S.host);
             } catch (e) {}

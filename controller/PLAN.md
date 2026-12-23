@@ -1,4 +1,4 @@
-# RTLPG controller
+# Crossbar Controller
 
 ## Current checkpoint • M4 link simulation, 2026-12-18 UTC
 
