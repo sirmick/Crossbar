@@ -737,6 +737,19 @@ process_tcp_options(__xdata struct uip_conn *conn)
   }
 }
 /*---------------------------------------------------------------------------*/
+/* Keep the port comparison out of uip_process so SDCC can reuse its
+   scratch space instead of reserving two bytes of direct RAM. */
+static u8_t
+listening(void)
+{
+  for(u8_t i = 0; i < UIP_LISTENPORTS; ++i) {
+    if(BUF->destport == uip_listenports[i]) {
+      return 1;
+    }
+  }
+  return 0;
+}
+/*---------------------------------------------------------------------------*/
 void
 uip_process(u8_t flag) __banked
 {
@@ -1339,13 +1352,10 @@ uip_process(u8_t flag) __banked
     goto reset;
   }
   
-  tmp16 = BUF->destport;
-  /* Next, check listening connections. */
-  for(c = 0; c < UIP_LISTENPORTS; ++c) {
-    if(tmp16 == uip_listenports[c])
-      goto found_listen;
+  if(listening()) {
+    goto found_listen;
   }
-  
+
   /* No matching connection found, so we send a RST packet. */
   UIP_STAT(++uip_stat.tcp.synrst);
  reset:
