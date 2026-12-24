@@ -245,6 +245,7 @@ sudo apt install git make gcc g++ pkg-config bison flex libboost-dev patch bzip2
 
 The first firmware build downloads, patches and builds SDCC in `toolchain/`.
 Use the [project patches](sdcc/) to avoid known code generation problems.
+They also fix a parallel build race that could leave `bfd.h` missing.
 For a container build, use the [Dockerfile](Dockerfile).
 
 ```sh
